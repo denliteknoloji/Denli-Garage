@@ -16,8 +16,13 @@ import { colors, fonts, space } from '@/theme';
 const SITE = 'https://garage.getdenli.com';
 
 // Yalnızca bugün çalışan özellikler; mağaza kuralı: abonelikte olmayan şey vaat edilmez.
-const FEATURES = ['Sınırsız araç: otomobil, motosiklet, traktör', 'Tüm araçların hatırlatmaları ve masrafları tek hesapta'];
-const SOON = ['Fiş ve fatura okutma', 'Araç karnesi PDF', 'Excel ve PDF dışa aktarma'];
+const FEATURES = [
+  'Sınırsız araç: otomobil, motosiklet, traktör',
+  'Fiş okutma: fotoğrafını çek, tutar, tarih ve kategori kendiliğinden dolsun',
+  'Sınırsız belge fotoğrafı (ücretsizde 3)',
+  'Tüm araçların hatırlatmaları ve masrafları tek hesapta',
+];
+const SOON = ['Araç karnesi PDF', 'Excel ve PDF dışa aktarma'];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

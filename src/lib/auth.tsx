@@ -1,5 +1,6 @@
 // Hesap ve oturum: e-posta/şifre, Apple, Google. Oturum çıkış yapılana kadar açık kalır.
 import * as AppleAuthentication from 'expo-apple-authentication';
+import Constants from 'expo-constants';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
@@ -7,10 +8,15 @@ import { ApiError, getToken, request, setToken, type AuthResult, type User } fro
 import { loadRaw, saveRaw } from './storage';
 
 const USER_KEY = 'denli-garage:user';
-const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, string | boolean | undefined>;
+const GOOGLE_WEB_CLIENT_ID = (extra.googleWebClientId as string) || undefined;
+const GOOGLE_IOS_CLIENT_ID = (extra.googleIosClientId as string) || undefined;
 
-export const googleAvailable = Platform.OS !== 'web' && !!GOOGLE_WEB_CLIENT_ID;
+// Google: Expo Go'da yerel modül yok; yalnızca gerçek derlemede ve kimlikler girilmişse gösterilir.
+export const googleAvailable =
+  Platform.OS !== 'web' && Constants.executionEnvironment !== 'storeClient' && !!GOOGLE_WEB_CLIENT_ID && (Platform.OS !== 'ios' || !!GOOGLE_IOS_CLIENT_ID);
+/** Ücretsiz Apple hesabıyla Xcode kurulumunda Apple girişi çalışmaz. */
+export const appleSignInAllowed = Platform.OS === 'ios' && extra.freeSigning !== true;
 
 function cachedUser(): User | null {
   if (!getToken()) return null;
@@ -29,6 +35,8 @@ interface Auth {
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
+  updateName: (name: string) => Promise<void>;
+  setCredentials: (body: { email?: string; password: string; currentPassword?: string }) => Promise<void>;
 }
 
 const AuthContext = createContext<Auth | null>(null);
@@ -130,9 +138,25 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
     clearSession();
   }, [clearSession]);
 
+  const updateName = useCallback(
+    async (name: string) => {
+      const { user: u } = await request<{ user: User }>('/me', { method: 'PATCH', body: { name } });
+      setUser(u);
+    },
+    [setUser],
+  );
+
+  const setCredentials = useCallback(
+    async (body: { email?: string; password: string; currentPassword?: string }) => {
+      const { user: u } = await request<{ user: User }>('/me/credentials', { method: 'POST', body });
+      setUser(u);
+    },
+    [setUser],
+  );
+
   const value = useMemo<Auth>(
-    () => ({ user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount }),
-    [user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount],
+    () => ({ user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials }),
+    [user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

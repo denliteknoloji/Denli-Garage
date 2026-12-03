@@ -11,8 +11,11 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@tesseract.js-data/tur": "^1.0.0",
     "hono": "^4.13.23",
     "jose": "^6.2.19",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "tesseract.js": "^7.0.0"
   }
 }

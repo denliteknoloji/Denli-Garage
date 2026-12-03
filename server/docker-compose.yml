@@ -27,6 +27,8 @@ services:
     environment:
       DATABASE_URL: postgres://garage:${DB_PASSWORD}@garage-db:5432/garage
       ADMIN_HOST: admin.getdenli.com
+    volumes:
+      - garage-files:/data/files
     networks: [internal, coolify]
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
     labels:
@@ -56,3 +58,4 @@ networks:
 
 volumes:
   garage-db: {}
+  garage-files: {}

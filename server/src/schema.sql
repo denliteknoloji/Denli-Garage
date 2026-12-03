@@ -55,3 +55,13 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL
 );
+
+-- Belge fotoğrafları (dosyanın kendisi FILES_DIR/<user_id>/<id>.jpg)
+CREATE TABLE IF NOT EXISTS files (
+  id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       text NOT NULL DEFAULT 'doc',
+  size       integer NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS files_user_idx ON files(user_id);

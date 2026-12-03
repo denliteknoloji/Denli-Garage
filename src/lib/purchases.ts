@@ -1,12 +1,11 @@
 // Plus aboneliği: RevenueCat üzerinden App Store / Google Play satın alma.
 // Satın alma sonucu sunucuya RevenueCat webhook'uyla gelir; uygulama sonra /me ile yeniler.
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import Purchases, { PURCHASES_ERROR_CODE, type PurchasesPackage } from 'react-native-purchases';
 
-const API_KEY = Platform.select({
-  ios: process.env.EXPO_PUBLIC_RC_IOS_KEY,
-  android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY,
-});
+const extra = (Constants.expoConfig?.extra ?? {}) as Record<string, string | undefined>;
+const API_KEY = Platform.select({ ios: extra.revenuecatIosKey, android: extra.revenuecatAndroidKey }) || undefined;
 
 export const purchasesAvailable = !!API_KEY;
 export const ENTITLEMENT = 'plus';

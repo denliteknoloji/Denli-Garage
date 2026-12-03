@@ -6,6 +6,7 @@ process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.ADMIN_HOST = 'admin.test';
 process.env.ADMIN_EMAIL = 'admin@test.dev';
 process.env.REVENUECAT_WEBHOOK_SECRET = 'rc-secret';
+process.env.FILES_DIR = (await import('node:fs')).mkdtempSync('/tmp/dg-files-');
 
 const { hashPassword } = await import('../src/security.js');
 process.env.ADMIN_PASSWORD_HASH = await hashPassword('admin-sifre-123456');
@@ -23,11 +24,19 @@ globalThis.fetch = async (url, init) => {
   return realFetch(url, init);
 };
 
-async function req(path, { method = 'GET', body, token, host = 'garage.test', headers = {} } = {}) {
-  const h = { host, 'content-type': 'application/json', ...headers };
+async function req(path, { method = 'GET', body, raw, token, host = 'garage.test', headers = {} } = {}) {
+  const h = { host, 'content-type': raw ? 'image/jpeg' : 'application/json', ...headers };
   if (token) h.authorization = `Bearer ${token}`;
-  const res = await app.fetch(new Request(`http://${host}${path}`, { method, headers: h, body: body ? JSON.stringify(body) : undefined }));
-  return { status: res.status, json: await res.json().catch(() => null), headers: res.headers };
+  const res = await app.fetch(new Request(`http://${host}${path}`, { method, headers: h, body: raw ?? (body ? JSON.stringify(body) : undefined) }));
+  const type = res.headers.get('content-type') ?? '';
+  return { status: res.status, json: type.includes('json') ? await res.json() : null, bytes: type.includes('image') ? Buffer.from(await res.arrayBuffer()) : null, headers: res.headers };
+}
+
+async function sessionFor(userId) {
+  const { newToken, tokenHash } = await import('../src/security.js');
+  const t = newToken();
+  await pool.query('INSERT INTO sessions (token_hash, user_id) VALUES ($1, $2)', [tokenHash(t), userId]);
+  return t;
 }
 
 before(async () => {
@@ -36,6 +45,7 @@ before(async () => {
 });
 after(async () => {
   globalThis.fetch = realFetch;
+  await (await import('../src/receipt.js')).closeOcr();
   await pool.end();
 });
 
@@ -158,11 +168,81 @@ test('admin işlemleri', async () => {
   assert.equal((await req('/admin-api/stats', C)).status, 401);
 });
 
+test('profil: ad değiştirme ve sosyal hesaba e-posta+şifre ekleme', async () => {
+  // admin testinde askıya alınca oturumlar kapandı: yeniden giriş
+  token = (await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } })).json.token;
+  let r = await req('/api/me', { method: 'PATCH', token, body: { name: '  Ali Veli  ' } });
+  assert.equal(r.json.user.name, 'Ali Veli');
+
+  const { rows } = await pool.query("INSERT INTO users (apple_sub) VALUES ('apple-123') RETURNING id");
+  const t = await sessionFor(rows[0].id);
+  r = await req('/api/me/credentials', { method: 'POST', token: t, body: { password: 'yeni-sifre-1' } });
+  assert.equal(r.status, 400, 'e-posta yoksa istenir');
+  r = await req('/api/me/credentials', { method: 'POST', token: t, body: { email: 'ali@test.dev', password: 'yeni-sifre-1' } });
+  assert.equal(r.status, 409, 'başkasının e-postası alınamaz');
+  r = await req('/api/me/credentials', { method: 'POST', token: t, body: { email: 'Apple.User@Test.dev', password: 'yeni-sifre-1' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.user.providers.password, true);
+  assert.equal(r.json.user.providers.apple, true);
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'apple.user@test.dev', password: 'yeni-sifre-1' } });
+  assert.equal(r.status, 200, 'artık e-postayla da girer');
+  await pool.query("DELETE FROM users WHERE apple_sub = 'apple-123'");
+
+  r = await req('/api/me/credentials', { method: 'POST', token, body: { currentPassword: 'yanlis', password: 'baska-sifre-9' } });
+  assert.equal(r.status, 401);
+  r = await req('/api/me/credentials', { method: 'POST', token, body: { currentPassword: 'sifre12345', password: 'baska-sifre-9' } });
+  assert.equal(r.status, 200);
+  assert.equal((await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } })).status, 401);
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'baska-sifre-9' } });
+  assert.equal(r.status, 200);
+  token = r.json.token;
+  await req('/api/me/credentials', { method: 'POST', token, body: { currentPassword: 'baska-sifre-9', password: 'sifre12345' } });
+});
+
+test('belge fotoğrafı: ücretsiz sınırı ve sahiplik', async () => {
+  const sharp = (await import('sharp')).default;
+  const img = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#0F3D2E' } }).jpeg().toBuffer();
+  await pool.query('UPDATE users SET plus_until = NULL WHERE id = $1', [userId]);
+  const ids = [];
+  for (let i = 0; i < 3; i++) {
+    const r = await req('/api/files', { method: 'POST', token, raw: img });
+    assert.equal(r.status, 200);
+    ids.push(r.json.id);
+  }
+  let r = await req('/api/files', { method: 'POST', token, raw: img });
+  assert.equal(r.status, 402, 'ücretsizde 4. fotoğraf reddedilir');
+  r = await req(`/api/files/${ids[0]}`, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.bytes[0], 0xff, 'jpeg');
+  const { rows } = await pool.query("INSERT INTO users (email) VALUES ('baska@test.dev') RETURNING id");
+  const other = await sessionFor(rows[0].id);
+  assert.equal((await req(`/api/files/${ids[0]}`, { token: other })).status, 404, 'başkası göremez');
+  await pool.query('DELETE FROM users WHERE id = $1', [rows[0].id]);
+  await req(`/api/files/${ids[2]}`, { method: 'DELETE', token });
+  assert.equal((await req(`/api/files/${ids[2]}`, { token })).status, 404);
+  assert.equal((await req('/api/files', { method: 'POST', token, raw: Buffer.from('bozuk') })).status, 400);
+});
+
+test('fiş okutma yalnızca Plus', async () => {
+  const fs = await import('node:fs');
+  const fis = fs.existsSync('/tmp/fis.jpg') ? fs.readFileSync('/tmp/fis.jpg') : null;
+  let r = await req('/api/receipts/scan', { method: 'POST', token, raw: fis ?? Buffer.from('x') });
+  assert.equal(r.status, 402);
+  await pool.query("UPDATE users SET plus_until = now() + interval '30 days' WHERE id = $1", [userId]);
+  if (!fis) return;
+  r = await req('/api/receipts/scan', { method: 'POST', token, raw: fis });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.amount, 1850);
+  assert.equal(r.json.category, 'Yakıt');
+});
+
 test('kullanıcı hesabını siler', async () => {
+  const fs2 = await import('node:fs');
   const r0 = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });
   const t = r0.json.token;
   assert.equal((await req('/api/me', { method: 'DELETE', token: t })).status, 200);
   assert.equal((await req('/api/me', { token: t })).status, 401);
-  const { rows } = await pool.query('SELECT (SELECT count(*) FROM users)::int u, (SELECT count(*) FROM user_data)::int d, (SELECT count(*) FROM push_tokens)::int p');
-  assert.deepEqual(rows[0], { u: 0, d: 0, p: 0 });
+  const { rows } = await pool.query('SELECT (SELECT count(*) FROM users)::int u, (SELECT count(*) FROM user_data)::int d, (SELECT count(*) FROM push_tokens)::int p, (SELECT count(*) FROM files)::int f');
+  assert.deepEqual(rows[0], { u: 0, d: 0, p: 0, f: 0 });
+  assert.equal(fs2.existsSync(`${process.env.FILES_DIR}/${userId}`), false, 'fotoğraflar diskten silinir');
 });

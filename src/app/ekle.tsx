@@ -39,6 +39,13 @@ export default function QuickAdd() {
       onPress: go(() => router.push('/masraf/yeni')),
     },
     {
+      icon: 'receipt',
+      title: 'Fiş okut',
+      text: user?.plus ? 'Fotoğrafını çek, kendiliğinden dolsun' : 'Plus ile: fotoğrafla masraf ekle',
+      disabled: !hasVehicle,
+      onPress: go(() => router.push(user?.plus ? { pathname: '/masraf/yeni', params: { okut: '1' } } : '/plus')),
+    },
+    {
       icon: 'gauge',
       title: 'Kilometre',
       text: 'Güncel km ya da motor saati',

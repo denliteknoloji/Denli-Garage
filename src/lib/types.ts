@@ -55,6 +55,7 @@ export interface VehicleDoc {
   number: string; // poliçe / belge no (isteğe bağlı)
   endDate: string | null; // ISO
   note: string;
+  photoId?: string | null; // sunucudaki belge fotoğrafı
 }
 
 export interface AppState {

@@ -24,7 +24,11 @@ export type IconName =
   | 'gauge'
   | 'edit'
   | 'check'
-  | 'wrench';
+  | 'wrench'
+  | 'camera'
+  | 'receipt'
+  | 'mail'
+  | 'lock';
 
 export function Icon({ name, size = 22, color = colors.ink }: { name: IconName; size?: number; color?: string }) {
   const p = { stroke: color, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -95,6 +99,10 @@ export function Icon({ name, size = 22, color = colors.ink }: { name: IconName; 
       {name === 'edit' && <Path {...p} d="M5 19h3.5L18 9.5 14.5 6 5 15.5V19ZM13 7.5l3.5 3.5" />}
       {name === 'check' && <Path {...p} d="m5 12.5 4.5 4.5L19 7.5" />}
       {name === 'wrench' && <Path {...p} d="M14.5 4.5a4.5 4.5 0 0 0-4.3 5.8L4.5 16a2 2 0 0 0 2.8 2.8l5.7-5.7a4.5 4.5 0 0 0 5.8-4.3l-2.6 2.6-2.4-.6-.6-2.4 2.6-2.6c-.4-.2-.9-.3-1.3-.3Z" />}
+      {name === 'camera' && <Path {...p} d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-9ZM12 16a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5Z" />}
+      {name === 'receipt' && <Path {...p} d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4v-17ZM9 8h6M9 11.5h6M9 15h3.5" />}
+      {name === 'mail' && <Path {...p} d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" />}
+      {name === 'lock' && <Path {...p} d="M6.5 11h11v8.5h-11V11Zm2.5 0V8a3 3 0 0 1 6 0v3" />}
     </Svg>
   );
 }

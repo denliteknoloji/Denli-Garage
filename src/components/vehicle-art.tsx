@@ -21,15 +21,19 @@ export function VehicleArt({
     return (
       <Svg width={width} height={h} viewBox="0 0 200 90">
         <G>
-          <Circle cx={42} cy={64} r={22} fill={tire} />
-          <Circle cx={42} cy={64} r={9} fill={body} opacity={0.9} />
-          <Circle cx={158} cy={64} r={22} fill={tire} />
-          <Circle cx={158} cy={64} r={9} fill={body} opacity={0.9} />
-          <Path d="M42 64 L78 40 L120 40 L158 64" stroke={body} strokeWidth={7} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-          <Path d="M70 40 C 76 26, 104 22, 122 30 L 128 40 Z" fill={body} />
-          <Path d="M120 40 L136 18 L150 18" stroke={body} strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-          <Rect x={82} y={44} width={30} height={14} rx={5} fill={glass} />
-          <Path d="M58 34 L92 34" stroke={body} strokeWidth={8} strokeLinecap="round" />
+          <Path d="M46 64 L90 56" stroke={body} strokeWidth={6} strokeLinecap="round" />
+          <Path d="M60 70 L104 66" stroke={glass} strokeWidth={5} strokeLinecap="round" />
+          <Circle cx={46} cy={64} r={21} fill={tire} />
+          <Circle cx={46} cy={64} r={8} fill={body} opacity={0.9} />
+          <Circle cx={156} cy={64} r={21} fill={tire} />
+          <Circle cx={156} cy={64} r={8} fill={body} opacity={0.9} />
+          <Rect x={86} y={46} width={30} height={20} rx={5} fill={glass} />
+          <Path d="M38 40 C 48 36, 60 36, 70 38 L 98 38 L 96 46 L 60 46 C 52 46, 44 44, 38 40 Z" fill={body} />
+          <Path d="M94 44 C 96 32, 112 26, 128 30 L 136 40 L 118 48 Z" fill={body} />
+          <Path d="M138 24 L156 64" stroke={body} strokeWidth={6} strokeLinecap="round" />
+          <Path d="M130 22 L146 20" stroke={body} strokeWidth={5} strokeLinecap="round" />
+          <Path d="M142 26 C 152 26, 158 32, 158 38 L 146 38 Z" fill={body} />
+          <Path d="M118 48 L 140 34" stroke={body} strokeWidth={6} strokeLinecap="round" />
         </G>
       </Svg>
     );

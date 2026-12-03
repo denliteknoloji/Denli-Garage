@@ -1,5 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
+import { useAuth } from '@/lib/auth';
+import { FREE_VEHICLE_LIMIT } from '@/lib/types';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -7,7 +9,7 @@ import { Icon, type IconName } from '@/components/icons';
 import { urgencyColor } from '@/components/reminder-row';
 import { Button, T, tap } from '@/components/ui';
 import { VehicleArt } from '@/components/vehicle-art';
-import { VehicleHero } from '@/components/vehicle-hero';
+import { VehicleHero, vehicleName } from '@/components/vehicle-hero';
 import { formatTR, monthKey, relativeDays, todayISO } from '@/lib/dates';
 import { formatTL } from '@/lib/format';
 import { remindersFor, useStore } from '@/lib/store';
@@ -33,7 +35,9 @@ export default function Garage() {
   const { vehicles, expenses } = state;
   const { width } = useWindowDimensions();
   const cardW = Math.min(width, 640) - space.lg * 2;
-  const [index, setIndex] = useState(0);
+  const { user } = useAuth();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const atLimit = vehicles.length >= FREE_VEHICLE_LIMIT && !user?.plus;
 
   if (vehicles.length === 0) {
     return (
@@ -58,7 +62,7 @@ export default function Garage() {
     );
   }
 
-  const current = vehicles[Math.min(index, vehicles.length - 1)];
+  const current = vehicles.find((v) => v.id === selectedId) ?? vehicles[0];
   const reminders = remindersFor(current);
   const next = reminders[0];
   const rest = reminders.slice(1);
@@ -77,30 +81,48 @@ export default function Garage() {
           <T variant="label">{vehicles.length === 1 ? '1 araç' : `${vehicles.length} araç`}</T>
         </View>
 
+        {/* Araç seçici: her araç bir çip; + yeni araç (sınırdaysa Plus) */}
         <ScrollView
           horizontal
-          pagingEnabled={vehicles.length > 1}
-          snapToInterval={vehicles.length > 1 ? cardW + space.md : undefined}
-          decelerationRate="fast"
           showsHorizontalScrollIndicator={false}
-          scrollEnabled={vehicles.length > 1}
-          onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / (cardW + space.md)))}
-          contentContainerStyle={{ gap: space.md }}
           style={{ marginHorizontal: -space.lg }}
-          contentInset={{ left: space.lg, right: space.lg }}>
-          <View style={{ width: space.lg - space.md }} />
-          {vehicles.map((v) => (
-            <VehicleHero key={v.id} v={v} width={cardW} />
-          ))}
-          <View style={{ width: space.lg - space.md }} />
+          contentContainerStyle={styles.pickerRow}>
+          {vehicles.map((v) => {
+            const on = v.id === current.id;
+            return (
+              <Pressable
+                key={v.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                onPress={() => {
+                  tap();
+                  setSelectedId(v.id);
+                }}
+                style={[styles.pick, on && styles.pickOn]}>
+                <VehicleArt type={v.type} width={34} body={on ? colors.cream : colors.green} glass={on ? colors.green3 : '#CFE0D6'} tire={on ? colors.night : colors.ink} />
+                <View>
+                  <Text numberOfLines={1} style={[styles.pickName, on && { color: colors.cream }]}>
+                    {vehicleName(v)}
+                  </Text>
+                  {v.plate ? <Text style={[styles.pickPlate, on && { color: colors.sage }]}>{v.plate}</Text> : null}
+                </View>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Araç ekle"
+            onPress={() => {
+              tap();
+              router.push(atLimit ? '/plus' : '/arac/yeni');
+            }}
+            style={[styles.pick, styles.pickAdd]}>
+            <Icon name="plus" color={colors.green} size={18} />
+            <Text style={styles.pickName}>Araç ekle</Text>
+          </Pressable>
         </ScrollView>
-        {vehicles.length > 1 ? (
-          <View style={styles.dots}>
-            {vehicles.map((v, i) => (
-              <View key={v.id} style={[styles.dot, i === index && styles.dotOn]} />
-            ))}
-          </View>
-        ) : null}
+
+        <VehicleHero key={current.id} v={current} width={cardW} />
 
         <View style={styles.qaRow}>
           <QuickAction icon="fuel" label="Yakıt" onPress={() => router.push({ pathname: '/masraf/yeni', params: { kategori: 'Yakıt', vehicleId: current.id } })} />
@@ -171,9 +193,21 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.paper },
   content: { padding: space.lg, paddingBottom: 130, gap: space.lg },
   header: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.sm },
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: -space.sm },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.line },
-  dotOn: { width: 18, backgroundColor: colors.green },
+  pickerRow: { gap: space.sm, paddingHorizontal: space.lg },
+  pick: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: 52,
+    paddingHorizontal: space.md,
+    borderRadius: radius.md,
+    backgroundColor: '#EFECE3',
+    maxWidth: 230,
+  },
+  pickOn: { backgroundColor: colors.green },
+  pickAdd: { borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.sage, backgroundColor: 'transparent' },
+  pickName: { fontFamily: fonts.semibold, fontSize: 14, color: colors.ink, maxWidth: 160 },
+  pickPlate: { fontFamily: fonts.medium, fontSize: 11.5, color: colors.muted, letterSpacing: 0.5 },
   qaRow: { flexDirection: 'row', gap: space.sm },
   qa: {
     flex: 1,

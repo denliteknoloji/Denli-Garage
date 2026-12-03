@@ -5,6 +5,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 import { userJson } from './api.js';
 import { q } from './db.js';
+import { removeUserFiles } from './files.js';
 import { sendPush, tokensFor } from './push.js';
 import { clientIp, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
 
@@ -145,6 +146,7 @@ guarded.post('/users/:id/disable', async (c) => {
 guarded.post('/users/:id/delete', async (c) => {
   const { rows } = await q('DELETE FROM users WHERE id = $1 RETURNING id', [c.req.param('id')]);
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
+  await removeUserFiles(c.req.param('id'));
   return c.json({ ok: true });
 });
 

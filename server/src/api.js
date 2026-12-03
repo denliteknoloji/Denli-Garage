@@ -4,6 +4,8 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
 import { q } from './db.js';
+import { countImages, deleteImage, FREE_PHOTO_LIMIT, readImage, removeUserFiles, saveImage } from './files.js';
+import { ocr, parseReceipt } from './receipt.js';
 import { clientIp, hashPassword, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
 import { verifyApple, verifyGoogle } from './social.js';
 
@@ -156,10 +158,96 @@ authed.post('/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 
-// Hesap silme: kullanıcı, oturumlar, veri ve bildirim token'ları birlikte silinir (ON DELETE CASCADE).
+// Hesap silme: kullanıcı, oturumlar, veri, bildirim token'ları ve fotoğraflar birlikte silinir.
 authed.delete('/me', async (c) => {
-  await q('DELETE FROM users WHERE id = $1', [c.get('user').id]);
+  const id = c.get('user').id;
+  await q('DELETE FROM users WHERE id = $1', [id]);
+  await removeUserFiles(id);
   return c.json({ ok: true });
+});
+
+authed.patch('/me', async (c) => {
+  const { name } = await c.req.json().catch(() => ({}));
+  const clean = typeof name === 'string' ? name.trim().slice(0, 80) || null : null;
+  const { rows } = await q('UPDATE users SET name = $2 WHERE id = $1 RETURNING *', [c.get('user').id, clean]);
+  return c.json({ user: userJson(rows[0]) });
+});
+
+// E-posta ve şifre: Apple/Google ile girenler e-posta+şifre ekleyebilir; şifresi olan değiştirir (mevcut şifreyle).
+authed.post('/me/credentials', async (c) => {
+  if (!rateLimit(`cred:${c.get('user').id}`, 10, 15 * 60_000)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const user = c.get('user');
+  const { email, password, currentPassword } = await c.req.json().catch(() => ({}));
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200) return fail(c, 400, 'Yeni şifre en az 8 karakter olmalı.');
+  if (user.password_hash) {
+    if (!(await verifyPassword(String(currentPassword ?? ''), user.password_hash))) return fail(c, 401, 'Mevcut şifren yanlış.');
+  }
+  let newEmail = user.email;
+  if (!user.password_hash && typeof email === 'string' && email.trim()) {
+    if (!EMAIL_RE.test(email.trim())) return fail(c, 400, 'Geçerli bir e-posta yaz.');
+    newEmail = email.trim().toLowerCase();
+  }
+  if (!newEmail) return fail(c, 400, 'Şifreyle giriş için bir e-posta adresi gerekli.');
+  const taken = await q('SELECT 1 FROM users WHERE email = $1 AND id <> $2', [newEmail, user.id]);
+  if (taken.rows[0]) return fail(c, 409, 'Bu e-posta başka bir hesapta kayıtlı.');
+  const hash = await hashPassword(password);
+  const { rows } = await q('UPDATE users SET email = $2, password_hash = $3 WHERE id = $1 RETURNING *', [user.id, newEmail, hash]);
+  // Diğer cihazlardaki oturumlar kapanır, bu cihaz açık kalır.
+  await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [user.id, tokenHash(c.get('token'))]);
+  return c.json({ user: userJson(rows[0]) });
+});
+
+// ---- Fotoğraflar ----
+const IMAGE_TYPES = /^image\/(jpeg|png|webp|heic|heif)$/;
+const imageLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: (c) => fail(c, 413, 'Fotoğraf çok büyük (en fazla 10 MB).') });
+
+async function readImageBody(c) {
+  if (!IMAGE_TYPES.test(c.req.header('content-type') ?? '')) return null;
+  const buf = Buffer.from(await c.req.arrayBuffer());
+  return buf.length ? buf : null;
+}
+
+authed.post('/files', imageLimit, async (c) => {
+  const user = c.get('user');
+  if (!userJson(user).plus && (await countImages(user.id)) >= FREE_PHOTO_LIMIT)
+    return fail(c, 402, `Ücretsiz planda ${FREE_PHOTO_LIMIT} belge fotoğrafı eklenebilir. Sınırsız fotoğraf için Plus gerekli.`);
+  const buf = await readImageBody(c);
+  if (!buf) return fail(c, 400, 'Fotoğraf okunamadı.');
+  try {
+    return c.json({ id: await saveImage(user.id, buf) });
+  } catch {
+    return fail(c, 400, 'Bu fotoğraf biçimi desteklenmiyor.');
+  }
+});
+
+authed.get('/files/:id', async (c) => {
+  if (!UUID_RE.test(c.req.param('id'))) return fail(c, 404, 'Bulunamadı');
+  const img = await readImage(c.get('user').id, c.req.param('id'));
+  if (!img) return fail(c, 404, 'Bulunamadı');
+  return c.body(img, 200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+});
+
+authed.delete('/files/:id', async (c) => {
+  if (UUID_RE.test(c.req.param('id'))) await deleteImage(c.get('user').id, c.req.param('id'));
+  return c.json({ ok: true });
+});
+
+// ---- Fiş okutma (Plus) ----
+authed.post('/receipts/scan', imageLimit, async (c) => {
+  const user = c.get('user');
+  if (!userJson(user).plus) return fail(c, 402, 'Fiş okutma Plus üyelere özel.');
+  if (!rateLimit(`scan:${user.id}`, 60, 60 * 60_000)) return fail(c, 429, 'Bir saatte en fazla 60 fiş okutabilirsin.');
+  const buf = await readImageBody(c);
+  if (!buf) return fail(c, 400, 'Fotoğraf okunamadı.');
+  let text;
+  try {
+    text = await ocr(buf);
+  } catch {
+    return fail(c, 400, 'Fiş okunamadı. Daha aydınlık bir yerde, fişi düz tutarak tekrar dene.');
+  }
+  const result = parseReceipt(text);
+  if (!result.amount && !result.date) return fail(c, 422, 'Fişte tutar bulunamadı. Fişin tamamı görünecek şekilde tekrar çek.');
+  return c.json(result);
 });
 
 authed.get('/data', async (c) => {

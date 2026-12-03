@@ -1,16 +1,21 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/components/icons';
 import { urgencyColor } from '@/components/reminder-row';
 import { Button, Card, Empty, Screen, T, tap } from '@/components/ui';
+import { imageSource, request } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
 import { confirm } from '@/lib/confirm';
 import { daysUntil, formatTR, relativeDays } from '@/lib/dates';
+import { IS_DEMO } from '@/lib/demo';
 import { useStore } from '@/lib/store';
 import { colors, space } from '@/theme';
 
 export default function Torpido() {
   const { state, removeDoc } = useStore();
+  const { user } = useAuth();
   const { vehicles, docs } = state;
 
   return (
@@ -53,9 +58,18 @@ export default function Torpido() {
                 const days = d.endDate ? daysUntil(d.endDate) : null;
                 return (
                   <Card key={d.id} style={styles.doc}>
-                    <View style={styles.docIcon}>
-                      <Icon name="doc" color={colors.brass} />
-                    </View>
+                    {d.photoId && !IS_DEMO ? (
+                      <Pressable
+                        accessibilityRole="imagebutton"
+                        accessibilityLabel={`${d.type} fotoğrafını aç`}
+                        onPress={() => router.push({ pathname: '/belge/foto', params: { id: d.photoId!, title: d.type } })}>
+                        <Image source={imageSource(d.photoId)} style={styles.thumb} contentFit="cover" />
+                      </Pressable>
+                    ) : (
+                      <View style={styles.docIcon}>
+                        <Icon name="doc" color={colors.brass} />
+                      </View>
+                    )}
                     <View style={{ flex: 1, gap: 2 }}>
                       <T variant="h3">{d.type}</T>
                       {d.number ? <T variant="small">No: {d.number}</T> : null}
@@ -74,7 +88,9 @@ export default function Torpido() {
                       accessibilityLabel={`${d.type} belgesini sil`}
                       hitSlop={10}
                       onPress={async () => {
-                        if (await confirm('Belge silinsin mi?', `${d.type} kaydı silinecek.`)) removeDoc(d.id);
+                        if (!(await confirm('Belge silinsin mi?', `${d.type} kaydı${d.photoId ? ' ve fotoğrafı' : ''} silinecek.`))) return;
+                        if (d.photoId) request(`/files/${d.photoId}`, { method: 'DELETE' }).catch(() => {});
+                        removeDoc(d.id);
                       }}>
                       <Icon name="trash" color={colors.muted} size={20} />
                     </Pressable>
@@ -86,9 +102,11 @@ export default function Torpido() {
         })
       )}
 
-      <T variant="small" style={{ textAlign: 'center' }}>
-        Belge fotoğrafı çekme ve internetsiz açma bir sonraki sürümde geliyor.
-      </T>
+      {!IS_DEMO && !user?.plus && docs.length > 0 ? (
+        <T variant="small" style={{ textAlign: 'center' }}>
+          Ücretsiz planda 3 belge fotoğrafı eklenebilir. Plus ile sınırsız.
+        </T>
+      ) : null}
     </Screen>
   );
 }
@@ -104,6 +122,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   doc: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  thumb: { width: 52, height: 52, borderRadius: 14, backgroundColor: colors.line },
   docIcon: {
     width: 44,
     height: 44,

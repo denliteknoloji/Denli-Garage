@@ -9,7 +9,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { GarageMark } from '@/components/icons';
 import { Button, Field, T, tap } from '@/components/ui';
-import { Cancelled, googleAvailable, useAuth } from '@/lib/auth';
+import { appleSignInAllowed, Cancelled, googleAvailable, useAuth } from '@/lib/auth';
 import { colors, fonts, radius, space } from '@/theme';
 
 const SITE = 'https://garage.getdenli.com';
@@ -36,7 +36,7 @@ export default function SignIn() {
   const [appleOk, setAppleOk] = useState(false);
 
   useEffect(() => {
-    if (Platform.OS === 'ios') AppleAuthentication.isAvailableAsync().then(setAppleOk, () => setAppleOk(false));
+    if (appleSignInAllowed) AppleAuthentication.isAvailableAsync().then(setAppleOk, () => setAppleOk(false));
   }, []);
 
   const run = async (kind: 'email' | 'apple' | 'google', fn: () => Promise<void>) => {
@@ -62,7 +62,7 @@ export default function SignIn() {
   const open = (path: string) => WebBrowser.openBrowserAsync(`${SITE}/${path}`).catch(() => {});
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.root} edges={['bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           <View style={styles.head}>

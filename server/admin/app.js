@@ -107,13 +107,13 @@ async function loadUsers() {
     return h(
       'tr',
       { class: u.disabled ? 'off' : '', tabindex: '0', onclick: () => openUser(u), onkeydown: (e) => e.key === 'Enter' && openUser(u) },
-      h('td', {}, h('div', { class: 'who' }, u.name || u.email || 'İsimsiz'), h('div', { class: 'muted small' }, u.email || u.id)),
-      h('td', {}, providers),
-      h('td', {}, u.plus ? h('span', { class: 'pill plus' }, `Plus · ${fmtDate(u.plusUntil)}`) : h('span', { class: 'pill' }, 'Ücretsiz')),
-      h('td', {}, u.vehicles),
-      h('td', {}, u.devices),
-      h('td', {}, fmtDate(u.lastSeenAt)),
-      h('td', {}, fmtDate(u.createdAt)),
+      h('td', { class: 'cell-who' }, h('div', { class: 'who' }, u.name || u.email || 'İsimsiz'), h('div', { class: 'muted small' }, u.email || u.id)),
+      h('td', { 'data-label': 'Giriş' }, providers),
+      h('td', { 'data-label': 'Plan' }, u.plus ? h('span', { class: 'pill plus' }, `Plus · ${fmtDate(u.plusUntil)}`) : h('span', { class: 'pill' }, 'Ücretsiz')),
+      h('td', { 'data-label': 'Araç' }, u.vehicles),
+      h('td', { 'data-label': 'Cihaz' }, u.devices),
+      h('td', { 'data-label': 'Son görülme' }, fmtDate(u.lastSeenAt)),
+      h('td', { 'data-label': 'Kayıt' }, fmtDate(u.createdAt)),
     );
   });
   $('#user-rows').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', { colspan: '7', class: 'muted' }, 'Üye bulunamadı.'))]));
@@ -211,9 +211,17 @@ $('#notify-form').addEventListener('submit', async (e) => {
 async function loadNotifications() {
   const { notifications } = await call('/notifications');
   const rows = notifications.map((n) =>
-    h('tr', {}, h('td', {}, fmtDateTime(n.created_at)), h('td', {}, targetLabel(n.target)), h('td', {}, n.title), h('td', { class: 'muted' }, n.body), h('td', {}, n.sent), h('td', {}, n.failed)),
+    h(
+      'tr',
+      {},
+      h('td', { class: 'cell-who' }, h('div', { class: 'who' }, n.title), h('div', { class: 'muted small' }, n.body)),
+      h('td', { 'data-label': 'Tarih' }, fmtDateTime(n.created_at)),
+      h('td', { 'data-label': 'Kime' }, targetLabel(n.target)),
+      h('td', { 'data-label': 'Ulaştı' }, n.sent),
+      h('td', { 'data-label': 'Hata' }, n.failed),
+    ),
   );
-  $('#notify-rows').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', { colspan: '6', class: 'muted' }, 'Henüz bildirim gönderilmedi.'))]));
+  $('#notify-rows').replaceChildren(...(rows.length ? rows : [h('tr', {}, h('td', { colspan: '5', class: 'muted' }, 'Henüz bildirim gönderilmedi.'))]));
 }
 
 // Açılışta oturum var mı?

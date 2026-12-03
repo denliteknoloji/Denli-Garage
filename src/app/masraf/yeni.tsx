@@ -1,15 +1,19 @@
 // Masraf ekle: önce tutar, sonra kategori. Tarih varsayılan olarak bugün.
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { DateField } from '@/components/date-field';
 import { Icon, type IconName } from '@/components/icons';
 import { Button, Chips, T, tap } from '@/components/ui';
 import { vehicleName } from '@/components/vehicle-hero';
-import { toISO, todayISO } from '@/lib/dates';
-import { parseAmount, parseIntSafe } from '@/lib/format';
+import { ApiError, uploadImage } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { pickPhoto } from '@/lib/camera';
+import { formatTR, toISO, todayISO } from '@/lib/dates';
+import { IS_DEMO } from '@/lib/demo';
+import { formatNumber, parseAmount, parseIntSafe } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from '@/lib/types';
 import { colors, fonts, radius, space } from '@/theme';
@@ -34,7 +38,8 @@ function yesterdayISO(): string {
 }
 
 export default function NewExpense() {
-  const params = useLocalSearchParams<{ vehicleId?: string; kategori?: string }>();
+  const params = useLocalSearchParams<{ vehicleId?: string; kategori?: string; okut?: string }>();
+  const { user } = useAuth();
   const { state, addExpense } = useStore();
   const { vehicles } = state;
 
@@ -48,6 +53,55 @@ export default function NewExpense() {
   const [note, setNote] = useState('');
   const [more, setMore] = useState(false);
   const [tried, setTried] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanned, setScanned] = useState<string | null>(null);
+
+  // Fiş okut (Plus): fotoğraf sunucuda okunur, tutar/tarih/kategori/not doldurulur; kullanıcı kontrol edip kaydeder.
+  const scan = async () => {
+    tap();
+    if (!user?.plus) return router.push('/plus');
+    const picked = await pickPhoto('Fişi okut');
+    if (!picked) return;
+    setScanning(true);
+    try {
+      const r = await uploadImage<{ amount: number | null; date: string | null; liters: number | null; category: string; merchant: string | null }>(
+        '/receipts/scan',
+        picked.uri,
+        picked.mime,
+      );
+      if (r.amount) setAmount(String(r.amount).replace('.', ','));
+      const cat = EXPENSE_CATEGORIES.find((c) => c === r.category);
+      if (cat && cat !== 'Diğer') setCategory(cat);
+      if (r.date && r.date !== todayISO()) {
+        setDateMode('diger');
+        setOtherDate(r.date);
+      }
+      const noteText = [r.merchant, r.liters ? `${formatNumber(r.liters)} L` : null].filter(Boolean).join(' · ');
+      if (noteText) {
+        setNote(noteText);
+        setMore(true);
+      }
+      setScanned(
+        [r.amount ? `₺${String(r.amount).replace('.', ',')}` : null, r.date ? formatTR(r.date) : null, cat && cat !== 'Diğer' ? cat : null]
+          .filter(Boolean)
+          .join(' · ') || 'Fiş okundu',
+      );
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.message : 'Fiş okunamadı.';
+      Alert.alert('Fiş okunamadı', msg);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const autoScan = useRef(params.okut === '1');
+  useEffect(() => {
+    if (autoScan.current) {
+      autoScan.current = false;
+      scan();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (vehicles.length === 0) {
     return (
@@ -73,6 +127,17 @@ export default function NewExpense() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView edges={['bottom']} style={styles.root}>
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          {!IS_DEMO ? (
+            <Pressable accessibilityRole="button" onPress={scan} disabled={scanning} style={[styles.scan, scanned && styles.scanDone]}>
+              {scanning ? <ActivityIndicator color={colors.brass} /> : <Icon name={scanned ? 'check' : 'receipt'} color={colors.brass} size={22} />}
+              <View style={{ flex: 1 }}>
+                <Text style={styles.scanTitle}>{scanning ? 'Fiş okunuyor…' : scanned ? 'Fiş okundu, kontrol et' : 'Fişi okut'}</Text>
+                <Text style={styles.scanText}>{scanned ?? 'Fotoğrafını çek, tutar ve tarih kendiliğinden dolsun'}</Text>
+              </View>
+              {!user?.plus ? <Text style={styles.plusBadge}>PLUS</Text> : null}
+            </Pressable>
+          ) : null}
+
           <View style={styles.amountBox}>
             <Text style={styles.currency}>₺</Text>
             <TextInput
@@ -81,7 +146,7 @@ export default function NewExpense() {
               keyboardType="decimal-pad"
               placeholder="0"
               placeholderTextColor="#B9C2BC"
-              autoFocus
+              autoFocus={params.okut !== '1'}
               style={styles.amount}
               accessibilityLabel="Tutar"
             />
@@ -231,5 +296,26 @@ const styles = StyleSheet.create({
   },
   more: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
   moreText: { fontFamily: fonts.semibold, fontSize: 14.5, color: colors.green },
+  scan: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.green,
+  },
+  scanDone: { backgroundColor: colors.green2 },
+  scanTitle: { fontFamily: fonts.semibold, fontSize: 15.5, color: colors.cream },
+  scanText: { fontFamily: fonts.regular, fontSize: 13, color: colors.sage },
+  plusBadge: {
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    color: colors.night,
+    backgroundColor: colors.brass,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
   footer: { padding: space.lg, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },
 });
