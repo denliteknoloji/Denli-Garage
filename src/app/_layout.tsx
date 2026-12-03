@@ -3,13 +3,32 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DemoBanner } from '@/components/demo-banner';
+import { AuthProvider, useAuth } from '@/lib/auth';
+import { Notifier, unregisterPush } from '@/lib/notifications';
+import { setupPurchases } from '@/lib/purchases';
 import { StoreProvider } from '@/lib/store';
+import { Sync } from '@/lib/sync';
 import { colors, fonts } from '@/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+/** Hesaplı oturumun arka plan işleri: veri senkronu, bildirimler, abonelik kimliği. */
+function Session() {
+  const { user } = useAuth();
+  useEffect(() => {
+    if (user && Platform.OS !== 'web') setupPurchases(user.id).catch(() => {});
+  }, [user]);
+  return (
+    <>
+      <Sync />
+      <Notifier />
+    </>
+  );
+}
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
@@ -23,6 +42,8 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
+        <AuthProvider beforeSignOut={unregisterPush}>
+        <Session />
         <StatusBar style="dark" />
         <DemoBanner />
         <Stack
@@ -36,6 +57,7 @@ export default function RootLayout() {
           }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="hos-geldin" options={{ headerShown: false }} />
+          <Stack.Screen name="giris" options={{ title: '', headerTransparent: true }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="arac/yeni" options={{ headerShown: false, presentation: 'modal' }} />
           <Stack.Screen name="arac/[id]" options={{ title: '' }} />
@@ -46,6 +68,7 @@ export default function RootLayout() {
           <Stack.Screen name="belge/yeni" options={{ title: 'Belge ekle', presentation: 'modal' }} />
           <Stack.Screen name="plus" options={{ title: 'Denli Garage Plus', presentation: 'modal' }} />
         </Stack>
+        </AuthProvider>
       </StoreProvider>
     </SafeAreaProvider>
   );

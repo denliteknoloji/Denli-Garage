@@ -1,11 +1,13 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { GarageMark, Icon, type IconName } from '@/components/icons';
 import { Button, Card, Screen, T, tap } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
 import { confirm } from '@/lib/confirm';
+import { formatTR } from '@/lib/dates';
 import { IS_DEMO } from '@/lib/demo';
 import { useStore } from '@/lib/store';
 import { FREE_VEHICLE_LIMIT } from '@/lib/types';
@@ -30,7 +32,9 @@ function LinkRow({ icon, title, onPress }: { icon: IconName; title: string; onPr
 }
 
 export default function Profile() {
-  const { state, resetAll, clearDemo } = useStore();
+  const { state, clearDemo } = useStore();
+  const { user, signOut, deleteAccount } = useAuth();
+  const plus = !!user?.plus;
   const open = (path: string) => WebBrowser.openBrowserAsync(`${SITE}/${path}`).catch(() => {});
 
   return (
@@ -45,15 +49,22 @@ export default function Profile() {
         </View>
         <View style={{ flex: 1 }}>
           <T variant="h3" color={colors.cream}>
-            Ücretsiz plan
+            {plus ? 'Denli Garage Plus' : 'Ücretsiz plan'}
           </T>
           <T variant="small" color={colors.sage}>
-            {state.vehicles.length} / {FREE_VEHICLE_LIMIT} araç kullanılıyor
+            {plus && user?.plusUntil
+              ? `${formatTR(user.plusUntil.slice(0, 10))} tarihine kadar · ${state.vehicles.length} araç`
+              : `${state.vehicles.length} / ${FREE_VEHICLE_LIMIT} araç kullanılıyor`}
           </T>
         </View>
       </Card>
 
-      <Button title="Plus'ı incele" variant="brass" icon={<Icon name="star" color={colors.night} size={20} />} onPress={() => router.push('/plus')} />
+      <Button
+        title={plus ? 'Aboneliğim' : "Plus'ı incele"}
+        variant="brass"
+        icon={<Icon name="star" color={colors.night} size={20} />}
+        onPress={() => router.push('/plus')}
+      />
 
       <Card style={{ paddingVertical: space.xs }}>
         <LinkRow icon="shield" title="Gizlilik ve çerezler" onPress={() => open('gizlilik.html')} />
@@ -86,20 +97,39 @@ export default function Profile() {
         </>
       ) : (
         <>
-          <Card style={{ gap: space.sm }}>
+          <Card style={{ gap: space.xs }}>
             <T variant="h3">Hesap</T>
-            <T color={colors.muted}>
-              Google, Apple ve e-posta ile giriş bir sonraki sürümde geliyor. Şimdilik verilerin yalnızca bu telefonda saklanıyor;
-              uygulamayı silersen veriler de silinir.
-            </T>
+            {user?.name ? <T>{user.name}</T> : null}
+            <T color={colors.muted}>{user?.email ?? (user?.providers.apple ? 'Apple ile giriş' : 'Google ile giriş')}</T>
+            <T variant="small">Verilerin hesabına kaydediliyor ve tüm telefonlarında aynı.</T>
           </Card>
           <Button
-            title="Tüm verileri sil"
+            title="Çıkış yap"
+            variant="ghost"
+            onPress={async () => {
+              if (await confirm('Çıkış yapılsın mı?', 'Verilerin hesabında kalır; tekrar giriş yapınca geri gelir.', 'Çıkış yap')) {
+                await signOut();
+                router.replace('/hos-geldin');
+              }
+            }}
+          />
+          <Button
+            title="Hesabımı sil"
             variant="danger"
             icon={<Icon name="trash" color={colors.danger} size={20} />}
             onPress={async () => {
-              if (await confirm('Tüm veriler silinsin mi?', 'Araçlar, masraflar ve belgeler bu telefondan kalıcı olarak silinir.', 'Hepsini sil'))
-                resetAll();
+              const sure = await confirm(
+                'Hesabın kalıcı olarak silinsin mi?',
+                'Hesabın, araçların, masrafların ve belgelerin sunucudan ve bu telefondan silinir. Bu işlem geri alınamaz. Plus aboneliğin varsa mağaza ayarlarından ayrıca iptal etmelisin.',
+                'Hesabımı sil',
+              );
+              if (!sure) return;
+              try {
+                await deleteAccount();
+                router.replace('/hos-geldin');
+              } catch (e: any) {
+                Alert.alert('Hesap silinemedi', e?.message ?? 'Tekrar dene.');
+              }
             }}
           />
         </>

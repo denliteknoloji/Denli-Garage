@@ -1,0 +1,45 @@
+// Plus aboneliği: RevenueCat üzerinden App Store / Google Play satın alma.
+// Satın alma sonucu sunucuya RevenueCat webhook'uyla gelir; uygulama sonra /me ile yeniler.
+import { Platform } from 'react-native';
+import Purchases, { PURCHASES_ERROR_CODE, type PurchasesPackage } from 'react-native-purchases';
+
+const API_KEY = Platform.select({
+  ios: process.env.EXPO_PUBLIC_RC_IOS_KEY,
+  android: process.env.EXPO_PUBLIC_RC_ANDROID_KEY,
+});
+
+export const purchasesAvailable = !!API_KEY;
+export const ENTITLEMENT = 'plus';
+
+let configuredFor: string | null = null;
+
+export async function setupPurchases(userId: string) {
+  if (!API_KEY) return;
+  if (configuredFor === null) Purchases.configure({ apiKey: API_KEY, appUserID: userId });
+  else if (configuredFor !== userId) await Purchases.logIn(userId);
+  configuredFor = userId;
+}
+
+export async function getPackages(): Promise<PurchasesPackage[]> {
+  const offerings = await Purchases.getOfferings();
+  return offerings.current?.availablePackages ?? [];
+}
+
+/** true: satın alındı, false: kullanıcı vazgeçti */
+export async function buy(pkg: PurchasesPackage): Promise<boolean> {
+  try {
+    const { customerInfo } = await Purchases.purchasePackage(pkg);
+    return !!customerInfo.entitlements.active[ENTITLEMENT];
+  } catch (e: any) {
+    if (e?.userCancelled || e?.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) return false;
+    throw new Error('Satın alma tamamlanamadı. Kartından ücret alınmadıysa tekrar deneyebilirsin.');
+  }
+}
+
+export async function restore(): Promise<boolean> {
+  const info = await Purchases.restorePurchases();
+  return !!info.entitlements.active[ENTITLEMENT];
+}
+
+export const manageSubscriptionsUrl =
+  Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions';

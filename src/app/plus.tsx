@@ -1,24 +1,78 @@
 import { router } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { PurchasesPackage } from 'react-native-purchases';
 
 import { GarageMark, Icon } from '@/components/icons';
-import { Button, Card, Screen, T } from '@/components/ui';
+import { Button, Card, Screen, T, tap } from '@/components/ui';
+import { useAuth } from '@/lib/auth';
+import { formatTR } from '@/lib/dates';
+import { buy, getPackages, manageSubscriptionsUrl, purchasesAvailable, restore } from '@/lib/purchases';
 import { useStore } from '@/lib/store';
 import { FREE_VEHICLE_LIMIT } from '@/lib/types';
-import { colors, space } from '@/theme';
+import { colors, fonts, space } from '@/theme';
 
-const FEATURES = [
-  'Sınırsız araç',
-  'Fiş, fatura ve poliçe okutma',
-  'Araç Karnesi PDF ve ilana dönüştürme',
-  'Gelişmiş raporlar, Excel ve PDF dışa aktarma',
-  'Aile ve ortak garaj paylaşımı',
-  'Traktör ekipman takibi',
-];
+const SITE = 'https://garage.getdenli.com';
+
+// Yalnızca bugün çalışan özellikler; mağaza kuralı: abonelikte olmayan şey vaat edilmez.
+const FEATURES = ['Sınırsız araç: otomobil, motosiklet, traktör', 'Tüm araçların hatırlatmaları ve masrafları tek hesapta'];
+const SOON = ['Fiş ve fatura okutma', 'Araç karnesi PDF', 'Excel ve PDF dışa aktarma'];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function Plus() {
   const { state } = useStore();
-  const atLimit = state.vehicles.length >= FREE_VEHICLE_LIMIT;
+  const { user, refresh } = useAuth();
+  const [packages, setPackages] = useState<PurchasesPackage[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const plus = !!user?.plus;
+  const atLimit = state.vehicles.length >= FREE_VEHICLE_LIMIT && !plus;
+
+  useEffect(() => {
+    if (!purchasesAvailable || plus) return;
+    getPackages().then(setPackages, () => setPackages([]));
+  }, [plus]);
+
+  // Mağaza onayı sunucuya webhook ile birkaç saniyede gelir; o sırada /me yoklanır.
+  const waitForPlus = async () => {
+    for (let i = 0; i < 8; i++) {
+      await refresh();
+      await sleep(1500);
+    }
+  };
+
+  const purchase = async (pkg: PurchasesPackage) => {
+    setBusy(pkg.identifier);
+    try {
+      if (await buy(pkg)) {
+        await waitForPlus();
+        Alert.alert('Plus açıldı', 'Teşekkürler! Artık sınırsız araç ekleyebilirsin.');
+        router.back();
+      }
+    } catch (e: any) {
+      Alert.alert('Satın alınamadı', e?.message ?? 'Tekrar dene.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const doRestore = async () => {
+    setBusy('restore');
+    try {
+      if (await restore()) {
+        await waitForPlus();
+        Alert.alert('Geri yüklendi', 'Plus aboneliğin bu hesaba bağlandı.');
+      } else Alert.alert('Abonelik bulunamadı', 'Bu mağaza hesabında aktif bir Plus aboneliği yok.');
+    } catch {
+      Alert.alert('Geri yüklenemedi', 'Tekrar dene.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const label = (p: PurchasesPackage) => (p.packageType === 'ANNUAL' ? 'Yıllık' : p.packageType === 'MONTHLY' ? 'Aylık' : p.product.title);
+  const period = (p: PurchasesPackage) => (p.packageType === 'ANNUAL' ? 'her yıl yenilenir' : 'her ay yenilenir');
 
   return (
     <Screen edges={['bottom']}>
@@ -27,41 +81,82 @@ export default function Plus() {
           <GarageMark size={52} />
         </View>
         <T variant="h2" color={colors.cream} style={{ textAlign: 'center' }}>
-          {atLimit ? 'Ücretsiz planda 1 araç eklenebilir' : 'Denli Garage Plus'}
+          {plus ? 'Plus üyesisin' : atLimit ? 'Ücretsiz planda 1 araç eklenebilir' : 'Denli Garage Plus'}
         </T>
         <T color={colors.sage} style={{ textAlign: 'center' }}>
-          Birden fazla araç ve fiş okutma gibi ekstra özellikler Plus ile geliyor.
+          {plus && user?.plusUntil
+            ? `Aboneliğin ${formatTR(user.plusUntil.slice(0, 10))} tarihine kadar geçerli.`
+            : 'Bütün araçların tek garajda. Ailenin arabası, motosiklet, traktör hepsi bir arada.'}
         </T>
       </Card>
 
       <Card style={{ gap: space.md }}>
         {FEATURES.map((f) => (
           <View key={f} style={styles.feature}>
-            <Icon name="star" color={colors.brass} size={20} />
+            <Icon name="check" color={colors.green} size={20} />
             <T style={{ flex: 1 }}>{f}</T>
+          </View>
+        ))}
+        <T variant="label" style={{ marginTop: space.xs }}>
+          {"Yakında Plus'a eklenecek"}
+        </T>
+        {SOON.map((f) => (
+          <View key={f} style={styles.feature}>
+            <Icon name="star" color={colors.brassDeep} size={18} />
+            <T color={colors.muted} style={{ flex: 1 }}>
+              {f}
+            </T>
           </View>
         ))}
       </Card>
 
-      <View style={styles.prices}>
-        <Card style={styles.price}>
-          <T variant="label">Aylık</T>
-          <T variant="h2">₺150</T>
-          <T variant="small">her ay yenilenir</T>
-        </Card>
-        <Card style={[styles.price, { borderColor: colors.brass, borderWidth: 2 }]}>
-          <T variant="label" color={colors.brassDeep}>
-            Yıllık · 2 ay bedava
-          </T>
-          <T variant="h2">₺1.500</T>
-          <T variant="small">her yıl yenilenir</T>
-        </Card>
-      </View>
+      {plus ? (
+        <Button title="Aboneliği yönet" variant="ghost" onPress={() => Linking.openURL(manageSubscriptionsUrl).catch(() => {})} />
+      ) : !purchasesAvailable ? (
+        <Button title="Satın alma yakında açılacak" variant="brass" disabled onPress={() => {}} />
+      ) : packages === null ? (
+        <ActivityIndicator color={colors.green} style={{ marginVertical: space.lg }} />
+      ) : packages.length === 0 ? (
+        <T color={colors.muted} style={{ textAlign: 'center' }}>
+          Paketler şu an yüklenemedi. İnternet bağlantını kontrol edip tekrar dene.
+        </T>
+      ) : (
+        <View style={styles.prices}>
+          {packages.map((p) => (
+            <Pressable
+              key={p.identifier}
+              accessibilityRole="button"
+              disabled={!!busy}
+              onPress={() => {
+                tap();
+                purchase(p);
+              }}
+              style={({ pressed }) => [styles.price, p.packageType === 'ANNUAL' && styles.best, (pressed || !!busy) && { opacity: 0.7 }]}>
+              <T variant="label" color={p.packageType === 'ANNUAL' ? colors.brassDeep : undefined}>
+                {label(p) + (p.packageType === 'ANNUAL' ? ' · 2 ay bedava' : '')}
+              </T>
+              {busy === p.identifier ? <ActivityIndicator color={colors.green} /> : <Text style={styles.amount}>{p.product.priceString}</Text>}
+              <T variant="small">{period(p)}</T>
+            </Pressable>
+          ))}
+        </View>
+      )}
 
-      <Button title="Satın alma yakında açılacak" variant="brass" disabled onPress={() => {}} />
-      <Button title="Şimdilik geç" variant="ghost" onPress={() => router.back()} />
+      {!plus && purchasesAvailable ? (
+        <Button title={busy === 'restore' ? 'Bekle…' : 'Satın alımlarımı geri yükle'} variant="ghost" disabled={!!busy} onPress={doRestore} />
+      ) : null}
+      {!plus ? <Button title="Şimdilik geç" variant="ghost" onPress={() => router.back()} /> : null}
+
       <T variant="small" style={{ textAlign: 'center' }}>
-        Abonelik, uygulama mağazası hesabın üzerinden alınacak ve mağaza ayarlarından istediğin zaman iptal edilebilecek.
+        Abonelik, App Store ya da Google Play hesabından ücretlendirilir ve dönem bitmeden en az 24 saat önce iptal edilmezse
+        aynı ücretle otomatik yenilenir. Mağaza hesap ayarlarından istediğin zaman iptal edebilirsin.{' '}
+        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/kosullar.html`).catch(() => {})}>
+          Kullanım koşulları
+        </Text>
+        {' · '}
+        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/gizlilik.html`).catch(() => {})}>
+          Gizlilik
+        </Text>
       </T>
     </Screen>
   );
@@ -72,5 +167,8 @@ const styles = StyleSheet.create({
   mark: { width: 76, height: 76, borderRadius: 24, backgroundColor: colors.night, alignItems: 'center', justifyContent: 'center' },
   feature: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   prices: { flexDirection: 'row', gap: space.md },
-  price: { flex: 1, gap: 2, alignItems: 'flex-start' },
+  price: { flex: 1, gap: 2, padding: space.lg, borderRadius: 18, borderWidth: 1, borderColor: '#E7E3D7', backgroundColor: colors.white },
+  best: { borderColor: colors.brass, borderWidth: 2 },
+  amount: { fontFamily: fonts.bold, fontSize: 24, color: colors.ink },
+  link: { color: colors.green, fontFamily: fonts.semibold, textDecorationLine: 'underline' },
 });

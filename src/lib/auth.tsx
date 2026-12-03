@@ -1,0 +1,144 @@
+// Hesap ve oturum: e-posta/şifre, Apple, Google. Oturum çıkış yapılana kadar açık kalır.
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
+
+import { ApiError, getToken, request, setToken, type AuthResult, type User } from './api';
+import { loadRaw, saveRaw } from './storage';
+
+const USER_KEY = 'denli-garage:user';
+const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+
+export const googleAvailable = Platform.OS !== 'web' && !!GOOGLE_WEB_CLIENT_ID;
+
+function cachedUser(): User | null {
+  if (!getToken()) return null;
+  try {
+    return JSON.parse(loadRaw(USER_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+interface Auth {
+  user: User | null;
+  signInEmail: (mode: 'login' | 'register', email: string, password: string, name?: string) => Promise<void>;
+  signInApple: () => Promise<void>;
+  signInGoogle: () => Promise<void>;
+  refresh: () => Promise<void>;
+  signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+}
+
+const AuthContext = createContext<Auth | null>(null);
+
+/** Kullanıcı girişten vazgeçti: hata gösterilmez. */
+export class Cancelled extends Error {}
+
+export function AuthProvider({ children, beforeSignOut }: { children: ReactNode; beforeSignOut?: () => Promise<void> }) {
+  const [user, setUserState] = useState<User | null>(cachedUser);
+
+  const setUser = useCallback((u: User | null) => {
+    setUserState(u);
+    saveRaw(USER_KEY, JSON.stringify(u));
+  }, []);
+
+  const finish = useCallback(
+    (r: AuthResult) => {
+      setToken(r.token);
+      setUser(r.user);
+    },
+    [setUser],
+  );
+
+  const clearSession = useCallback(() => {
+    setToken(null);
+    setUser(null);
+  }, [setUser]);
+
+  const refresh = useCallback(async () => {
+    if (!getToken()) return;
+    try {
+      const { user: u } = await request<{ user: User }>('/me');
+      setUser(u);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) clearSession();
+    }
+  }, [setUser, clearSession]);
+
+  // Açılışta hesabı yenile (Plus durumu, askı vb.)
+  useEffect(() => {
+    if (!getToken()) return;
+    request<{ user: User }>('/me').then(
+      ({ user: u }) => setUser(u),
+      (e) => {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) clearSession();
+      },
+    );
+  }, [setUser, clearSession]);
+
+  const signInEmail = useCallback(
+    async (mode: 'login' | 'register', email: string, password: string, name?: string) => {
+      finish(await request<AuthResult>(`/auth/${mode}`, { method: 'POST', body: { email, password, name } }));
+    },
+    [finish],
+  );
+
+  const signInApple = useCallback(async () => {
+    let cred: AppleAuthentication.AppleAuthenticationCredential;
+    try {
+      cred = await AppleAuthentication.signInAsync({
+        requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
+      });
+    } catch (e: any) {
+      if (e?.code === 'ERR_REQUEST_CANCELED') throw new Cancelled();
+      throw new Error('Apple ile giriş açılamadı.');
+    }
+    if (!cred.identityToken) throw new Error('Apple ile giriş tamamlanamadı.');
+    const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ');
+    finish(await request<AuthResult>('/auth/apple', { method: 'POST', body: { identityToken: cred.identityToken, fullName } }));
+  }, [finish]);
+
+  const signInGoogle = useCallback(async () => {
+    // Yerel modül Expo Go'da yok; yalnızca gerçek uygulama derlemesinde yüklenir.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { GoogleSignin, statusCodes } = require('@react-native-google-signin/google-signin');
+    GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID, iosClientId: GOOGLE_IOS_CLIENT_ID });
+    let idToken: string | null = null;
+    try {
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const res = await GoogleSignin.signIn();
+      if (res.type === 'cancelled') throw new Cancelled();
+      idToken = res.data?.idToken ?? null;
+    } catch (e) {
+      if (e instanceof Cancelled || (e as any)?.code === statusCodes.SIGN_IN_CANCELLED) throw new Cancelled();
+      throw new Error('Google ile giriş açılamadı.');
+    }
+    if (!idToken) throw new Error('Google ile giriş tamamlanamadı.');
+    finish(await request<AuthResult>('/auth/google', { method: 'POST', body: { idToken } }));
+  }, [finish]);
+
+  const signOut = useCallback(async () => {
+    await beforeSignOut?.().catch(() => {});
+    await request('/auth/logout', { method: 'POST' }).catch(() => {});
+    clearSession();
+  }, [beforeSignOut, clearSession]);
+
+  const deleteAccount = useCallback(async () => {
+    await request('/me', { method: 'DELETE' });
+    clearSession();
+  }, [clearSession]);
+
+  const value = useMemo<Auth>(
+    () => ({ user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount }),
+    [user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): Auth {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth, AuthProvider içinde kullanılmalı');
+  return ctx;
+}

@@ -70,9 +70,9 @@ export default function Welcome() {
         </View>
       ) : (
         <View style={styles.bottom}>
-          <Button title="Başla" variant="brass" onPress={start} />
+          <Button title="Başla" variant="brass" onPress={() => router.push('/giris')} />
           <T variant="small" color={colors.sage} style={{ textAlign: 'center' }}>
-            Verilerin şimdilik bu telefonda saklanır. Hesap ve bulut yedeği bir sonraki sürümde geliyor.
+            Ücretsiz hesap aç, garajın telefon değişse de kaybolmasın.
           </T>
         </View>
       )}

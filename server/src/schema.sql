@@ -1,0 +1,57 @@
+-- Denli Garage veritabanı şeması. Her açılışta çalışır; IF NOT EXISTS ile tekrar güvenli.
+CREATE EXTENSION IF NOT EXISTS citext;
+
+CREATE TABLE IF NOT EXISTS users (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  email         citext UNIQUE,
+  password_hash text,
+  name          text,
+  google_sub    text UNIQUE,
+  apple_sub     text UNIQUE,
+  plus_until    timestamptz,
+  plus_source   text,                 -- 'store' (RevenueCat) | 'admin'
+  disabled      boolean NOT NULL DEFAULT false,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_seen_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   bytea PRIMARY KEY,
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform     text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+
+-- Kullanıcının garaj verisi (araçlar, masraflar, belgeler) tek JSON belge olarak; version ile çakışma kontrolü.
+CREATE TABLE IF NOT EXISTS user_data (
+  user_id    uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  data       jsonb NOT NULL,
+  version    integer NOT NULL DEFAULT 1,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token      text PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform   text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_tokens_user_idx ON push_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id         bigserial PRIMARY KEY,
+  title      text NOT NULL,
+  body       text NOT NULL,
+  target     text NOT NULL,          -- all | plus | free | user:<id>
+  sent       integer NOT NULL DEFAULT 0,
+  failed     integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  token_hash bytea PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL
+);

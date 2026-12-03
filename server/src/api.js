@@ -1,0 +1,246 @@
+// Uygulamanın kullandığı API: hesap, oturum, veri senkronu, bildirim token'ı, abonelik webhook'u.
+import { timingSafeEqual } from 'node:crypto';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+
+import { q } from './db.js';
+import { clientIp, hashPassword, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
+import { verifyApple, verifyGoogle } from './social.js';
+
+export const FREE_VEHICLE_LIMIT = 1;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function userJson(u) {
+  const plus = !!u.plus_until && new Date(u.plus_until) > new Date();
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    plus,
+    plusUntil: u.plus_until,
+    providers: { password: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub },
+  };
+}
+
+const fail = (c, status, error) => c.json({ error }, status);
+
+async function startSession(c, user) {
+  const token = newToken();
+  const platform = String(c.req.header('x-platform') ?? '').slice(0, 16) || null;
+  await q('INSERT INTO sessions (token_hash, user_id, platform) VALUES ($1, $2, $3)', [tokenHash(token), user.id, platform]);
+  return c.json({ token, user: userJson(user) });
+}
+
+function authLimit(c) {
+  return rateLimit(`auth:${clientIp(c)}`, 20, 10 * 60_000);
+}
+
+export const api = new Hono();
+
+api.get('/health', (c) => c.json({ ok: true }));
+
+// ---- Giriş / kayıt ----
+api.post('/auth/register', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { email, password, name } = await c.req.json().catch(() => ({}));
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) return fail(c, 400, 'Geçerli bir e-posta yaz.');
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200)
+    return fail(c, 400, 'Şifre en az 8 karakter olmalı.');
+  const cleanName = typeof name === 'string' ? name.trim().slice(0, 80) || null : null;
+  const hash = await hashPassword(password);
+  const { rows } = await q(
+    `INSERT INTO users (email, password_hash, name) VALUES ($1, $2, $3)
+     ON CONFLICT (email) DO NOTHING RETURNING *`,
+    [email.trim().toLowerCase(), hash, cleanName],
+  );
+  if (!rows[0]) return fail(c, 409, 'Bu e-postayla zaten bir hesap var. Giriş yap.');
+  return startSession(c, rows[0]);
+});
+
+api.post('/auth/login', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { email, password } = await c.req.json().catch(() => ({}));
+  if (typeof email !== 'string' || typeof password !== 'string') return fail(c, 400, 'E-posta ve şifre gerekli.');
+  const { rows } = await q('SELECT * FROM users WHERE email = $1', [email.trim()]);
+  const user = rows[0];
+  const ok = user ? await verifyPassword(password, user.password_hash) : false;
+  if (!ok) return fail(c, 401, 'E-posta ya da şifre yanlış.');
+  if (user.disabled) return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  return startSession(c, user);
+});
+
+// Sosyal giriş: önce sağlayıcı kimliğiyle bulunur. Aynı e-posta şifreli bir hesaba aitse otomatik bağlanmaz
+// (doğrulanmamış e-postayla önceden hesap açıp başkasının hesabını ele geçirmeyi önler).
+async function socialLogin(c, column, identity, name) {
+  let { rows } = await q(`SELECT * FROM users WHERE ${column} = $1`, [identity.sub]);
+  let user = rows[0];
+  if (!user) {
+    if (identity.email) {
+      const existing = await q('SELECT * FROM users WHERE email = $1', [identity.email]);
+      const other = existing.rows[0];
+      if (other && other.password_hash) {
+        return fail(c, 409, 'Bu e-postayla şifreli bir hesap var. E-posta ve şifrenle giriş yap.');
+      }
+      if (other) {
+        ({ rows } = await q(`UPDATE users SET ${column} = $1 WHERE id = $2 RETURNING *`, [identity.sub, other.id]));
+        user = rows[0];
+      }
+    }
+    if (!user) {
+      ({ rows } = await q(`INSERT INTO users (${column}, email, name) VALUES ($1, $2, $3) RETURNING *`, [
+        identity.sub,
+        identity.email,
+        name,
+      ]));
+      user = rows[0];
+    }
+  }
+  if (user.disabled) return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  return startSession(c, user);
+}
+
+api.post('/auth/google', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { idToken } = await c.req.json().catch(() => ({}));
+  if (typeof idToken !== 'string') return fail(c, 400, 'Google girişi tamamlanamadı.');
+  let identity;
+  try {
+    identity = await verifyGoogle(idToken);
+  } catch {
+    return fail(c, 401, 'Google girişi doğrulanamadı.');
+  }
+  return socialLogin(c, 'google_sub', identity, identity.name);
+});
+
+api.post('/auth/apple', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { identityToken, fullName } = await c.req.json().catch(() => ({}));
+  if (typeof identityToken !== 'string') return fail(c, 400, 'Apple girişi tamamlanamadı.');
+  let identity;
+  try {
+    identity = await verifyApple(identityToken);
+  } catch {
+    return fail(c, 401, 'Apple girişi doğrulanamadı.');
+  }
+  // Apple adı yalnızca ilk girişte gönderir.
+  const name = typeof fullName === 'string' ? fullName.trim().slice(0, 80) || null : null;
+  return socialLogin(c, 'apple_sub', identity, name);
+});
+
+// ---- Oturum gerektiren uçlar ----
+const authed = new Hono();
+
+authed.use('*', async (c, next) => {
+  const header = c.req.header('authorization') ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  if (!token) return fail(c, 401, 'Oturum gerekli.');
+  const { rows } = await q(
+    `UPDATE sessions s SET last_used_at = now() FROM users u
+     WHERE s.token_hash = $1 AND u.id = s.user_id RETURNING u.*`,
+    [tokenHash(token)],
+  );
+  const user = rows[0];
+  if (!user) return fail(c, 401, 'Oturumun sona erdi. Tekrar giriş yap.');
+  if (user.disabled) return fail(c, 403, 'Bu hesap askıya alındı.');
+  q('UPDATE users SET last_seen_at = now() WHERE id = $1', [user.id]).catch(() => {});
+  c.set('user', user);
+  c.set('token', token);
+  await next();
+});
+
+authed.get('/me', (c) => c.json({ user: userJson(c.get('user')) }));
+
+authed.post('/auth/logout', async (c) => {
+  await q('DELETE FROM sessions WHERE token_hash = $1', [tokenHash(c.get('token'))]);
+  return c.json({ ok: true });
+});
+
+// Hesap silme: kullanıcı, oturumlar, veri ve bildirim token'ları birlikte silinir (ON DELETE CASCADE).
+authed.delete('/me', async (c) => {
+  await q('DELETE FROM users WHERE id = $1', [c.get('user').id]);
+  return c.json({ ok: true });
+});
+
+authed.get('/data', async (c) => {
+  const { rows } = await q('SELECT data, version, updated_at FROM user_data WHERE user_id = $1', [c.get('user').id]);
+  const row = rows[0];
+  return c.json(row ? { data: row.data, version: row.version, updatedAt: row.updated_at } : { data: null, version: 0 });
+});
+
+authed.put('/data', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => fail(c, 413, 'Veri çok büyük.') }), async (c) => {
+  const user = c.get('user');
+  const body = await c.req.json().catch(() => null);
+  const data = body?.data;
+  const baseVersion = Number(body?.baseVersion ?? 0);
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.vehicles))
+    return fail(c, 400, 'Veri biçimi hatalı.');
+  if (data.vehicles.length > FREE_VEHICLE_LIMIT && !userJson(user).plus)
+    return fail(c, 402, 'Ücretsiz planda 1 araç eklenebilir. Daha fazlası için Plus gerekli.');
+
+  if (baseVersion === 0) {
+    const { rows } = await q(
+      `INSERT INTO user_data (user_id, data) VALUES ($1, $2)
+       ON CONFLICT (user_id) DO NOTHING RETURNING version, updated_at`,
+      [user.id, data],
+    );
+    if (rows[0]) return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+  } else {
+    const { rows } = await q(
+      `UPDATE user_data SET data = $2, version = version + 1, updated_at = now()
+       WHERE user_id = $1 AND version = $3 RETURNING version, updated_at`,
+      [user.id, data, baseVersion],
+    );
+    if (rows[0]) return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+  }
+  // Başka bir cihaz daha yeni veri yazmış: güncel hali dönülür, uygulama birleştirir.
+  const cur = await q('SELECT data, version, updated_at FROM user_data WHERE user_id = $1', [user.id]);
+  return c.json({ error: 'conflict', data: cur.rows[0]?.data ?? null, version: cur.rows[0]?.version ?? 0 }, 409);
+});
+
+authed.post('/push-token', async (c) => {
+  const { token, platform } = await c.req.json().catch(() => ({}));
+  if (typeof token !== 'string' || !/^Expo(nent)?PushToken\[.+\]$/.test(token)) return fail(c, 400, 'Geçersiz token.');
+  await q(
+    `INSERT INTO push_tokens (token, user_id, platform) VALUES ($1, $2, $3)
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform, updated_at = now()`,
+    [token, c.get('user').id, String(platform ?? '').slice(0, 16) || null],
+  );
+  return c.json({ ok: true });
+});
+
+authed.delete('/push-token', async (c) => {
+  const { token } = await c.req.json().catch(() => ({}));
+  await q('DELETE FROM push_tokens WHERE token = $1 AND user_id = $2', [String(token ?? ''), c.get('user').id]);
+  return c.json({ ok: true });
+});
+
+api.route('/', authed);
+
+// ---- RevenueCat webhook: Plus aboneliğini günceller ----
+function safeEqual(a, b) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+const ACTIVE_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 'PRODUCT_CHANGE', 'NON_RENEWING_PURCHASE']);
+
+export const webhooks = new Hono();
+webhooks.post('/revenuecat', async (c) => {
+  const secret = process.env.REVENUECAT_WEBHOOK_SECRET;
+  if (!secret || !safeEqual(c.req.header('authorization') ?? '', `Bearer ${secret}`)) return fail(c, 401, 'unauthorized');
+  const { event } = await c.req.json().catch(() => ({}));
+  const userId = event?.app_user_id;
+  const exp = event?.expiration_at_ms ? new Date(Number(event.expiration_at_ms)) : null;
+  if (!event || !UUID_RE.test(String(userId))) return c.json({ ok: true, ignored: true });
+  if (ACTIVE_EVENTS.has(event.type) && exp) {
+    await q(
+      `UPDATE users SET plus_until = GREATEST(COALESCE(plus_until, 'epoch'), $2), plus_source = 'store' WHERE id = $1`,
+      [userId, exp],
+    );
+  } else if (event.type === 'EXPIRATION' && exp) {
+    await q(`UPDATE users SET plus_until = $2 WHERE id = $1 AND plus_source = 'store'`, [userId, exp]);
+  }
+  return c.json({ ok: true });
+});

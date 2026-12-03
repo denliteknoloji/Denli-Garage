@@ -6,11 +6,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '@/components/icons';
 import { T, tap } from '@/components/ui';
 import { useStore } from '@/lib/store';
+import { useAuth } from '@/lib/auth';
 import { FREE_VEHICLE_LIMIT } from '@/lib/types';
 import { colors, fonts, radius, space } from '@/theme';
 
 export default function QuickAdd() {
   const { state } = useStore();
+  const { user } = useAuth();
+  const atLimit = state.vehicles.length >= FREE_VEHICLE_LIMIT && !user?.plus;
   const hasVehicle = state.vehicles.length > 0;
   const first = state.vehicles[0]?.id;
 
@@ -52,8 +55,8 @@ export default function QuickAdd() {
     {
       icon: 'car',
       title: 'Araç',
-      text: state.vehicles.length >= FREE_VEHICLE_LIMIT ? 'Ek araç için Plus' : 'Garaja yeni araç',
-      onPress: go(() => router.push(state.vehicles.length >= FREE_VEHICLE_LIMIT ? '/plus' : '/arac/yeni')),
+      text: atLimit ? 'Ek araç için Plus' : 'Garaja yeni araç',
+      onPress: go(() => router.push(atLimit ? '/plus' : '/arac/yeni')),
     },
   ];
 

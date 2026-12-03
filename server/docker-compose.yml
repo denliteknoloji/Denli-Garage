@@ -1,0 +1,58 @@
+# Denli Garage API + admin panel + veritabanı. Coolify'ın Traefik'i (coolify ağı) üzerinden yayınlanır.
+services:
+  garage-db:
+    image: postgres:16-alpine
+    container_name: garage-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: garage
+      POSTGRES_USER: garage
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD gerekli}
+    volumes:
+      - garage-db:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U garage -d garage"]
+      interval: 10s
+      retries: 5
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+  garage-api:
+    build: .
+    container_name: garage-api
+    restart: unless-stopped
+    depends_on:
+      garage-db: { condition: service_healthy }
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://garage:${DB_PASSWORD}@garage-db:5432/garage
+      ADMIN_HOST: admin.getdenli.com
+    networks: [internal, coolify]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.services.garage-api.loadbalancer.server.port=3000
+      - traefik.http.middlewares.garage-https.redirectscheme.scheme=https
+      # Uygulama API'si: garage.getdenli.com/api (sitenin geri kalanı nginx'te kalır)
+      - traefik.http.routers.garage-api.rule=Host(`garage.getdenli.com`) && PathPrefix(`/api`)
+      - traefik.http.routers.garage-api.priority=100
+      - traefik.http.routers.garage-api.entrypoints=https
+      - traefik.http.routers.garage-api.tls.certresolver=letsencrypt
+      - traefik.http.routers.garage-api.service=garage-api
+      # Admin panel: admin.getdenli.com
+      - traefik.http.routers.garage-admin.rule=Host(`admin.getdenli.com`)
+      - traefik.http.routers.garage-admin.entrypoints=https
+      - traefik.http.routers.garage-admin.tls.certresolver=letsencrypt
+      - traefik.http.routers.garage-admin.service=garage-api
+      - traefik.http.routers.garage-admin-http.rule=Host(`admin.getdenli.com`)
+      - traefik.http.routers.garage-admin-http.entrypoints=http
+      - traefik.http.routers.garage-admin-http.middlewares=garage-https
+
+networks:
+  internal: {}
+  coolify:
+    external: true
+
+volumes:
+  garage-db: {}

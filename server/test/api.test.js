@@ -1,0 +1,168 @@
+// Uçtan uca API testi. Gerçek bir Postgres ister: TEST_DATABASE_URL.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.ADMIN_HOST = 'admin.test';
+process.env.ADMIN_EMAIL = 'admin@test.dev';
+process.env.REVENUECAT_WEBHOOK_SECRET = 'rc-secret';
+
+const { hashPassword } = await import('../src/security.js');
+process.env.ADMIN_PASSWORD_HASH = await hashPassword('admin-sifre-123456');
+const { app } = await import('../src/index.js');
+const { migrate, pool } = await import('../src/db.js');
+
+const realFetch = globalThis.fetch;
+let pushCalls = [];
+globalThis.fetch = async (url, init) => {
+  if (String(url).includes('exp.host')) {
+    const msgs = JSON.parse(init.body);
+    pushCalls.push(msgs);
+    return new Response(JSON.stringify({ data: msgs.map((m) => (m.to.includes('dead') ? { status: 'error', details: { error: 'DeviceNotRegistered' } } : { status: 'ok' })) }));
+  }
+  return realFetch(url, init);
+};
+
+async function req(path, { method = 'GET', body, token, host = 'garage.test', headers = {} } = {}) {
+  const h = { host, 'content-type': 'application/json', ...headers };
+  if (token) h.authorization = `Bearer ${token}`;
+  const res = await app.fetch(new Request(`http://${host}${path}`, { method, headers: h, body: body ? JSON.stringify(body) : undefined }));
+  return { status: res.status, json: await res.json().catch(() => null), headers: res.headers };
+}
+
+before(async () => {
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await migrate();
+});
+after(async () => {
+  globalThis.fetch = realFetch;
+  await pool.end();
+});
+
+const car = (id) => ({ id, type: 'otomobil', brand: 'Fiat', model: 'Egea', plate: '26 ADG 26' });
+let token;
+let userId;
+
+test('kayıt, giriş ve oturum', async () => {
+  let r = await req('/api/auth/register', { method: 'POST', body: { email: 'Ali@Test.dev', password: 'kisa' } });
+  assert.equal(r.status, 400);
+  r = await req('/api/auth/register', { method: 'POST', body: { email: 'Ali@Test.dev', password: 'sifre12345', name: 'Ali' } });
+  assert.equal(r.status, 200);
+  assert.ok(r.json.token);
+  assert.equal(r.json.user.plus, false);
+  userId = r.json.user.id;
+  r = await req('/api/auth/register', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });
+  assert.equal(r.status, 409, 'e-posta büyük/küçük harf duyarsız tekil');
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'yanlis-sifre' } });
+  assert.equal(r.status, 401);
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });
+  assert.equal(r.status, 200);
+  token = r.json.token;
+  assert.equal((await req('/api/me')).status, 401);
+  assert.equal((await req('/api/me', { token: 'uydurma' })).status, 401);
+  r = await req('/api/me', { token });
+  assert.equal(r.json.user.email, 'ali@test.dev');
+});
+
+test('veri senkronu, çakışma ve araç sınırı', async () => {
+  let r = await req('/api/data', { token });
+  assert.deepEqual(r.json, { data: null, version: 0 });
+  const data = { version: 1, onboarded: true, vehicles: [car('a')], expenses: [], docs: [] };
+  r = await req('/api/data', { method: 'PUT', token, body: { data, baseVersion: 0 } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.version, 1);
+  r = await req('/api/data', { method: 'PUT', token, body: { data, baseVersion: 0 } });
+  assert.equal(r.status, 409, 'eski sürümden yazma çakışma verir');
+  assert.equal(r.json.version, 1);
+  r = await req('/api/data', { method: 'PUT', token, body: { data: { ...data, expenses: [{ id: 'e1' }] }, baseVersion: 1 } });
+  assert.equal(r.json.version, 2);
+  r = await req('/api/data', { method: 'PUT', token, body: { data: { ...data, vehicles: [car('a'), car('b')] }, baseVersion: 2 } });
+  assert.equal(r.status, 402, 'ücretsiz planda 2. araç reddedilir');
+  r = await req('/api/data', { method: 'PUT', token, body: { data: [], baseVersion: 2 } });
+  assert.equal(r.status, 400);
+  r = await req('/api/data', { token });
+  assert.equal(r.json.data.expenses.length, 1);
+});
+
+test('push token kaydı', async () => {
+  assert.equal((await req('/api/push-token', { method: 'POST', token, body: { token: 'bozuk' } })).status, 400);
+  for (const t of ['ExponentPushToken[ok-1]', 'ExponentPushToken[dead-1]'])
+    assert.equal((await req('/api/push-token', { method: 'POST', token, body: { token: t, platform: 'ios' } })).status, 200);
+});
+
+test('RevenueCat webhook Plus açar', async () => {
+  const event = { type: 'INITIAL_PURCHASE', app_user_id: userId, expiration_at_ms: Date.now() + 30 * 864e5 };
+  assert.equal((await req('/api/webhooks/revenuecat', { method: 'POST', body: { event } })).status, 401);
+  let r = await req('/api/webhooks/revenuecat', { method: 'POST', body: { event }, headers: { authorization: 'Bearer rc-secret' } });
+  assert.equal(r.status, 200);
+  r = await req('/api/me', { token });
+  assert.equal(r.json.user.plus, true);
+  const data = { version: 1, vehicles: [car('a'), car('b')], expenses: [], docs: [] };
+  r = await req('/api/data', { method: 'PUT', token, body: { data, baseVersion: 2 } });
+  assert.equal(r.status, 200, "Plus'ta 2. araç kabul");
+});
+
+test('admin panel yalnızca admin alan adında', async () => {
+  assert.equal((await req('/admin-api/stats', { host: 'garage.test' })).status, 404);
+  assert.equal((await req('/admin-api/stats', { host: 'admin.test' })).status, 401);
+  const page = await app.fetch(new Request('http://admin.test/', { headers: { host: 'admin.test' } }));
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+});
+
+test('admin işlemleri', async () => {
+  const A = { host: 'admin.test', headers: { 'x-requested-with': 'denli-admin' } };
+  let r = await req('/admin-api/login', { method: 'POST', host: 'admin.test', body: { email: 'admin@test.dev', password: 'admin-sifre-123456' } });
+  assert.equal(r.status, 403, 'özel başlık olmadan reddedilir');
+  r = await req('/admin-api/login', { ...A, method: 'POST', body: { email: 'admin@test.dev', password: 'yanlis' } });
+  assert.equal(r.status, 401);
+  r = await req('/admin-api/login', { ...A, method: 'POST', body: { email: 'ADMIN@test.dev', password: 'admin-sifre-123456' } });
+  assert.equal(r.status, 200);
+  const cookie = r.headers.get('set-cookie').split(';')[0];
+  assert.match(r.headers.get('set-cookie'), /HttpOnly/);
+  assert.match(r.headers.get('set-cookie'), /SameSite=Strict/);
+  const C = { ...A, headers: { ...A.headers, cookie } };
+
+  r = await req('/admin-api/stats', C);
+  assert.equal(r.json.users, 1);
+  assert.equal(r.json.plus, 1);
+  assert.equal(r.json.vehicles, 2);
+
+  r = await req('/admin-api/users?q=ali', C);
+  assert.equal(r.json.total, 1);
+  assert.equal(r.json.users[0].devices, 2);
+
+  r = await req(`/admin-api/users/${userId}/plus`, { ...C, method: 'POST', body: { days: 0 } });
+  assert.equal(r.status, 200);
+  assert.equal((await req('/api/me', { token })).json.user.plus, false);
+  r = await req(`/admin-api/users/${userId}/plus`, { ...C, method: 'POST', body: { days: 30 } });
+  assert.equal((await req('/api/me', { token })).json.user.plus, true);
+  assert.equal((await req('/admin-api/users/bozuk-id/plus', { ...C, method: 'POST', body: { days: 30 } })).status, 400);
+
+  r = await req('/admin-api/notify', { ...C, method: 'POST', body: { target: 'all', title: 'Merhaba', body: 'Muayene haftası' } });
+  assert.deepEqual(r.json, { devices: 2, sent: 1, failed: 1 });
+  r = await req('/admin-api/users?q=ali', C);
+  assert.equal(r.json.users[0].devices, 1, 'kayıtsız cihaz silinir');
+  r = await req('/admin-api/notify', { ...C, method: 'POST', body: { target: 'user', userId, title: 'Sana özel', body: 'Selam' } });
+  assert.equal(r.json.sent, 1);
+  r = await req('/admin-api/notifications', C);
+  assert.equal(r.json.notifications.length, 2);
+
+  r = await req(`/admin-api/users/${userId}/disable`, { ...C, method: 'POST', body: { disabled: true } });
+  assert.equal((await req('/api/me', { token })).status, 401, 'askıya alınca oturum kapanır');
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });
+  assert.equal(r.status, 403);
+  await req(`/admin-api/users/${userId}/disable`, { ...C, method: 'POST', body: { disabled: false } });
+
+  r = await req('/admin-api/logout', { ...C, method: 'POST' });
+  assert.equal((await req('/admin-api/stats', C)).status, 401);
+});
+
+test('kullanıcı hesabını siler', async () => {
+  const r0 = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });
+  const t = r0.json.token;
+  assert.equal((await req('/api/me', { method: 'DELETE', token: t })).status, 200);
+  assert.equal((await req('/api/me', { token: t })).status, 401);
+  const { rows } = await pool.query('SELECT (SELECT count(*) FROM users)::int u, (SELECT count(*) FROM user_data)::int d, (SELECT count(*) FROM push_tokens)::int p');
+  assert.deepEqual(rows[0], { u: 0, d: 0, p: 0 });
+});

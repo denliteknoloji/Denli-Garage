@@ -1,5 +1,5 @@
 // Uygulama verisi: cihazda saklanan tek bir durum nesnesi.
-// Hesap ve bulut senkronu (Supabase) bir sonraki aşamada bu katmanın arkasına eklenecek.
+// Hesaplı kullanımda sync.tsx bu durumu sunucuyla eşitler.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { daysUntil, nextMTVDeadline } from './dates';
@@ -12,21 +12,42 @@ const KEY = 'denli-garage:v1';
 
 const EMPTY: AppState = { version: 1, onboarded: false, vehicles: [], expenses: [], docs: [] };
 
+export function normalize(parsed: Partial<AppState> | null | undefined): AppState {
+  if (!parsed || typeof parsed !== 'object') return EMPTY;
+  return {
+    version: 1,
+    onboarded: Boolean(parsed.onboarded),
+    vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
+    expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+    docs: Array.isArray(parsed.docs) ? parsed.docs : [],
+  };
+}
+
 function load(): AppState {
   const raw = loadRaw(KEY);
   if (!raw) return EMPTY;
   try {
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return {
-      version: 1,
-      onboarded: Boolean(parsed.onboarded),
-      vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
-      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
-      docs: Array.isArray(parsed.docs) ? parsed.docs : [],
-    };
+    return normalize(JSON.parse(raw));
   } catch {
     return EMPTY;
   }
+}
+
+/** İki cihazın verisini birleştirir: kimliği aynı kayıtta yerel sürüm kazanır, yalnız bir tarafta olan kayıtlar korunur.
+ *  shortcut: başka cihazda silinen kayıt geri gelebilir; silme kaydı (tombstone) gerekirse eklenir. */
+export function mergeState(remote: AppState, local: AppState): AppState {
+  const byId = <T extends { id: string }>(a: T[], b: T[]) => {
+    const map = new Map(a.map((x) => [x.id, x]));
+    for (const x of b) map.set(x.id, x);
+    return [...map.values()];
+  };
+  return {
+    version: 1,
+    onboarded: remote.onboarded || local.onboarded,
+    vehicles: byId(remote.vehicles, local.vehicles),
+    expenses: byId(remote.expenses, local.expenses),
+    docs: byId(remote.docs, local.docs),
+  };
 }
 
 export type NewVehicle = Omit<Vehicle, 'id' | 'createdAt'>;
@@ -48,6 +69,10 @@ interface Store {
   loadSample: () => void;
   /** Web deneme sürümü: verileri silip hoş geldin ekranına döner */
   clearDemo: () => void;
+  /** Senkron: sunucudan gelen veriyle değiştirir */
+  replaceState: (s: AppState) => void;
+  /** Çıkışta: bu telefondaki tüm veriyi siler */
+  wipe: () => void;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -111,6 +136,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState(EMPTY);
   }, []);
 
+  const replaceState = useCallback((s: AppState) => setState(normalize(s)), []);
+
+  const wipe = useCallback(() => {
+    clearRaw(KEY);
+    setState(EMPTY);
+  }, []);
+
   const value = useMemo<Store>(
     () => ({
       state,
@@ -125,8 +157,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       resetAll,
       loadSample,
       clearDemo,
+      replaceState,
+      wipe,
     }),
-    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, removeExpense, addDoc, removeDoc, resetAll, loadSample, clearDemo],
+    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, removeExpense, addDoc, removeDoc, resetAll, loadSample, clearDemo, replaceState, wipe],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

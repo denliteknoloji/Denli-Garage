@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Denli Garage · Yönetim</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand"><span class="mark"></span>Denli Garage</div>
+      <h1>Yönetim paneli</h1>
+      <label>E-posta<input name="email" type="email" autocomplete="username" required /></label>
+      <label>Şifre<input name="password" type="password" autocomplete="current-password" required /></label>
+      <p class="error" id="login-error" role="alert"></p>
+      <button type="submit" class="btn primary">Giriş yap</button>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand"><span class="mark"></span>Denli Garage</div>
+      <nav>
+        <button data-view="overview" class="tab active">Genel</button>
+        <button data-view="users" class="tab">Üyeler</button>
+        <button data-view="notify" class="tab">Bildirim</button>
+      </nav>
+      <button id="logout" class="btn ghost">Çıkış</button>
+    </header>
+
+    <section id="view-overview" class="view">
+      <h2>Genel durum</h2>
+      <div class="stats" id="stats"></div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <div class="bar">
+        <h2>Üyeler <span id="user-total" class="muted"></span></h2>
+        <form id="user-search" class="search">
+          <input name="q" type="search" placeholder="E-posta, ad ya da ID ara" />
+          <select name="filter">
+            <option value="all">Hepsi</option>
+            <option value="plus">Plus</option>
+            <option value="free">Ücretsiz</option>
+            <option value="disabled">Askıda</option>
+          </select>
+          <button class="btn">Ara</button>
+        </form>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Üye</th><th>Giriş</th><th>Plan</th><th>Araç</th><th>Cihaz</th><th>Son görülme</th><th>Kayıt</th></tr></thead>
+          <tbody id="user-rows"></tbody>
+        </table>
+      </div>
+      <div class="pager"><button id="prev" class="btn ghost">Önceki</button><span id="page"></span><button id="next" class="btn ghost">Sonraki</button></div>
+    </section>
+
+    <section id="view-notify" class="view" hidden>
+      <h2>Bildirim gönder</h2>
+      <form id="notify-form" class="card form">
+        <label>Kime
+          <select name="target">
+            <option value="all">Tüm üyeler</option>
+            <option value="plus">Plus üyeler</option>
+            <option value="free">Ücretsiz üyeler</option>
+            <option value="user">Tek üye</option>
+          </select>
+        </label>
+        <label id="notify-user" hidden>Üye ID<input name="userId" placeholder="Üyeler sekmesinden kopyala" /></label>
+        <label>Başlık<input name="title" maxlength="65" required /></label>
+        <label>Mesaj<textarea name="body" maxlength="240" rows="3" required></textarea></label>
+        <p class="error" id="notify-error" role="alert"></p>
+        <button class="btn primary">Gönder</button>
+      </form>
+      <h3>Son gönderilenler</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Tarih</th><th>Kime</th><th>Başlık</th><th>Mesaj</th><th>Ulaştı</th><th>Hata</th></tr></thead>
+          <tbody id="notify-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="user-dialog">
+    <form method="dialog" class="dialog">
+      <div class="dialog-head"><h3 id="ud-title"></h3><button class="btn ghost" value="close">Kapat</button></div>
+      <dl id="ud-info"></dl>
+      <div class="actions">
+        <div class="group">
+          <span class="label">Plus</span>
+          <button type="button" class="btn" data-plus="30">+30 gün</button>
+          <button type="button" class="btn" data-plus="365">+1 yıl</button>
+          <button type="button" class="btn ghost" data-plus="0">Plus'ı kaldır</button>
+        </div>
+        <div class="group">
+          <button type="button" class="btn" id="ud-notify">Bildirim gönder</button>
+          <button type="button" class="btn" id="ud-copy">ID'yi kopyala</button>
+          <button type="button" class="btn ghost" id="ud-disable"></button>
+          <button type="button" class="btn danger" id="ud-delete">Hesabı sil</button>
+        </div>
+      </div>
+      <p class="error" id="ud-error" role="alert"></p>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
