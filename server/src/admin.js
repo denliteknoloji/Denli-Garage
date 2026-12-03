@@ -5,6 +5,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 import { userJson } from './api.js';
 import { q } from './db.js';
+import { notifyUser } from './events.js';
 import { removeUserFiles } from './files.js';
 import { sendPush, tokensFor } from './push.js';
 import { clientIp, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
@@ -219,6 +220,7 @@ guarded.post('/users/:id/plus', async (c) => {
   );
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
   await log('plus', n === 0 ? 'Plus kaldırıldı' : `+${n} gün Plus`, c.req.param('id'));
+  notifyUser(c.req.param('id'));
   return c.json({ ok: true });
 });
 
@@ -229,6 +231,7 @@ guarded.post('/users/:id/disable', async (c) => {
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
   if (disabled) await q('DELETE FROM sessions WHERE user_id = $1', [c.req.param('id')]);
   await log('disable', disabled ? 'Askıya alındı' : 'Askı kaldırıldı', c.req.param('id'));
+  notifyUser(c.req.param('id'));
   return c.json({ ok: true });
 });
 

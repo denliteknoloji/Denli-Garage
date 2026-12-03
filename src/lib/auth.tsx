@@ -86,15 +86,47 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
     );
   }, [setUser, clearSession]);
 
-  // Uygulama öne gelince ve açıkken 60 sn'de bir hesabı yenile (admin panelden verilen Plus anında görünsün)
+  // Canlı hesap: uygulama açıkken sunucuda uzun bekleme (/me/wait); admin panelden Plus verilince saniyesinde görünür.
+  const userId = user?.id;
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (st) => st === 'active' && refresh());
-    const id = setInterval(refresh, 60_000);
-    return () => {
-      sub.remove();
-      clearInterval(id);
+    if (!userId || Platform.OS === 'web') return;
+    let stop = false;
+    let active = AppState.currentState === 'active';
+    let running = false;
+    const loop = async () => {
+      if (running) return; // önceki döngü hâlâ bekliyorsa ikinciyi açma
+      running = true;
+      try {
+        await poll();
+      } finally {
+        running = false;
+      }
     };
-  }, [refresh]);
+    const poll = async () => {
+      while (!stop && active && getToken()) {
+        try {
+          const { user: u } = await request<{ user: User }>('/me/wait');
+          if (!stop) setUser(u);
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return clearSession();
+          await new Promise((r) => setTimeout(r, 5000)); // ağ hatası: biraz bekle, tekrar dene
+        }
+      }
+    };
+    loop();
+    const sub = AppState.addEventListener('change', (st) => {
+      const was = active;
+      active = st === 'active';
+      if (active && !was) {
+        refresh();
+        loop();
+      }
+    });
+    return () => {
+      stop = true;
+      sub.remove();
+    };
+  }, [userId, setUser, clearSession, refresh]);
 
   const signInEmail = useCallback(
     async (mode: 'login' | 'register', email: string, password: string, name?: string) => {

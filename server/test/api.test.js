@@ -145,7 +145,13 @@ test('admin işlemleri', async () => {
   r = await req(`/admin-api/users/${userId}/plus`, { ...C, method: 'POST', body: { days: 0 } });
   assert.equal(r.status, 200);
   assert.equal((await req('/api/me', { token })).json.user.plus, false);
+  const waiting = req('/api/me/wait', { token });
+  await new Promise((res) => setTimeout(res, 50));
+  const t0 = Date.now();
   r = await req(`/admin-api/users/${userId}/plus`, { ...C, method: 'POST', body: { days: 30 } });
+  const woke = await waiting;
+  assert.equal(woke.json.user.plus, true, 'bekleyen uygulama Plus\'ı anında alır');
+  assert.ok(Date.now() - t0 < 2000);
   assert.equal((await req('/api/me', { token })).json.user.plus, true);
   assert.equal((await req('/admin-api/users/bozuk-id/plus', { ...C, method: 'POST', body: { days: 30 } })).status, 400);
 

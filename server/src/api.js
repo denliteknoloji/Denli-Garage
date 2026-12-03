@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
 import { q } from './db.js';
+import { notifyUser, waitForUser } from './events.js';
 import { countImages, deleteImage, FREE_PHOTO_LIMIT, readImage, removeUserFiles, saveImage } from './files.js';
 import { ocr, parseReceipt } from './receipt.js';
 import { clientIp, hashPassword, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
@@ -152,6 +153,15 @@ authed.use('*', async (c, next) => {
 });
 
 authed.get('/me', (c) => c.json({ user: userJson(c.get('user')) }));
+
+// Uzun bekleme: hesap değişene (Plus, askı) ya da 25 sn dolana kadar yanıtı tutar; uygulama döngüyle çağırır.
+authed.get('/me/wait', async (c) => {
+  const id = c.get('user').id;
+  await waitForUser(id, 25_000, c.req.raw.signal);
+  const { rows } = await q('SELECT * FROM users WHERE id = $1', [id]);
+  if (!rows[0] || rows[0].disabled) return fail(c, 401, 'Oturum kapandı.');
+  return c.json({ user: userJson(rows[0]) });
+});
 
 // Uygulama içi duyurular: kullanıcının planına uyan, yayında ve süresi geçmemiş olanlar
 authed.get('/announcements', async (c) => {
@@ -342,5 +352,6 @@ webhooks.post('/revenuecat', async (c) => {
   } else if (event.type === 'EXPIRATION' && exp) {
     await q(`UPDATE users SET plus_until = $2 WHERE id = $1 AND plus_source = 'store'`, [userId, exp]);
   }
+  notifyUser(userId);
   return c.json({ ok: true });
 });
