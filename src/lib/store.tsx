@@ -6,11 +6,12 @@ import { daysUntil, nextMTVDeadline } from './dates';
 import { sampleState } from './demo';
 import { uid } from './format';
 import { clearRaw, demoExpiresAt, loadRaw, saveRaw } from './storage';
-import type { AppState, Expense, Vehicle, VehicleDoc } from './types';
+import { nextPlanDate } from './insights';
+import type { AppState, Expense, MaintenancePlan, Vehicle, VehicleDoc } from './types';
 
 const KEY = 'denli-garage:v1';
 
-const EMPTY: AppState = { version: 1, onboarded: false, vehicles: [], expenses: [], docs: [] };
+const EMPTY: AppState = { version: 1, onboarded: false, vehicles: [], expenses: [], docs: [], plans: [] };
 
 export function normalize(parsed: Partial<AppState> | null | undefined): AppState {
   if (!parsed || typeof parsed !== 'object') return EMPTY;
@@ -20,6 +21,7 @@ export function normalize(parsed: Partial<AppState> | null | undefined): AppStat
     vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
     expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
     docs: Array.isArray(parsed.docs) ? parsed.docs : [],
+    plans: Array.isArray(parsed.plans) ? parsed.plans : [],
   };
 }
 
@@ -47,12 +49,14 @@ export function mergeState(remote: AppState, local: AppState): AppState {
     vehicles: byId(remote.vehicles, local.vehicles),
     expenses: byId(remote.expenses, local.expenses),
     docs: byId(remote.docs, local.docs),
+    plans: byId(remote.plans, local.plans),
   };
 }
 
 export type NewVehicle = Omit<Vehicle, 'id' | 'createdAt'>;
 export type NewExpense = Omit<Expense, 'id'>;
 export type NewDoc = Omit<VehicleDoc, 'id'>;
+export type NewPlan = Omit<MaintenancePlan, 'id'>;
 
 interface Store {
   state: AppState;
@@ -64,6 +68,9 @@ interface Store {
   removeExpense: (id: string) => void;
   addDoc: (d: NewDoc) => void;
   removeDoc: (id: string) => void;
+  addPlan: (p: NewPlan) => void;
+  updatePlan: (id: string, patch: Partial<NewPlan>) => void;
+  removePlan: (id: string) => void;
   resetAll: () => void;
   /** Web deneme sürümü: örnek garajı yükler */
   loadSample: () => void;
@@ -107,6 +114,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       vehicles: s.vehicles.filter((v) => v.id !== id),
       expenses: s.expenses.filter((e) => e.vehicleId !== id),
       docs: s.docs.filter((d) => d.vehicleId !== id),
+      plans: s.plans.filter((p) => p.vehicleId !== id),
     }));
   }, []);
 
@@ -124,6 +132,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const removeDoc = useCallback((id: string) => {
     setState((s) => ({ ...s, docs: s.docs.filter((d) => d.id !== id) }));
+  }, []);
+
+  const addPlan = useCallback((p: NewPlan) => {
+    setState((s) => ({ ...s, plans: [...s.plans, { ...p, id: uid() }] }));
+  }, []);
+
+  const updatePlan = useCallback((id: string, patch: Partial<NewPlan>) => {
+    setState((s) => ({ ...s, plans: s.plans.map((p) => (p.id === id ? { ...p, ...patch } : p)) }));
+  }, []);
+
+  const removePlan = useCallback((id: string) => {
+    setState((s) => ({ ...s, plans: s.plans.filter((p) => p.id !== id) }));
   }, []);
 
   const resetAll = useCallback(() => setState({ ...EMPTY, onboarded: true }), []);
@@ -154,13 +174,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeExpense,
       addDoc,
       removeDoc,
+      addPlan,
+      updatePlan,
+      removePlan,
       resetAll,
       loadSample,
       clearDemo,
       replaceState,
       wipe,
     }),
-    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, removeExpense, addDoc, removeDoc, resetAll, loadSample, clearDemo, replaceState, wipe],
+    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, removeExpense, addDoc, removeDoc, addPlan, updatePlan, removePlan, resetAll, loadSample, clearDemo, replaceState, wipe],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
@@ -185,8 +208,8 @@ export interface Reminder {
   days: number;
 }
 
-/** Bir aracın tüm hatırlatmaları, en yakın tarih önce */
-export function remindersFor(v: Vehicle): Reminder[] {
+/** Bir aracın tüm hatırlatmaları (bakım planlarının tarihleri dahil), en yakın tarih önce */
+export function remindersFor(v: Vehicle, plans: MaintenancePlan[] = []): Reminder[] {
   const list: Reminder[] = [];
   const push = (key: string, title: string, date: string | null) => {
     if (date) list.push({ key: `${v.id}:${key}`, vehicleId: v.id, title, date, days: daysUntil(date) });
@@ -194,6 +217,7 @@ export function remindersFor(v: Vehicle): Reminder[] {
   push('muayene', 'Muayene', v.inspectionDate);
   push('sigorta', 'Trafik sigortası', v.insuranceEnd);
   push('kasko', 'Kasko', v.cascoEnd);
-  if (v.type !== 'traktor' || v.plate) push('mtv', 'MTV taksidi', nextMTVDeadline());
+  if (!v.soldDate && (v.type !== 'traktor' || v.plate)) push('mtv', 'MTV taksidi', nextMTVDeadline());
+  for (const p of plans) if (p.vehicleId === v.id) push(`plan-${p.id}`, p.title, nextPlanDate(p));
   return list.sort((a, b) => a.days - b.days);
 }

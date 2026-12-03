@@ -158,6 +158,32 @@ test('admin işlemleri', async () => {
   r = await req('/admin-api/notifications', C);
   assert.equal(r.json.notifications.length, 2);
 
+  // Yeni: genişletilmiş istatistik, üye detayı, CSV, hedef sayısı, duyuru, işlem geçmişi
+  r = await req('/admin-api/stats', C);
+  assert.equal(r.json.series.length, 30);
+  assert.equal(typeof r.json.plusExpiring, 'number');
+  assert.equal(r.json.providers.password, 1);
+  assert.equal(r.json.brands[0].brand, 'Fiat');
+  r = await req(`/admin-api/users/${userId}`, C);
+  assert.equal(r.json.vehicles.length, 2);
+  assert.equal(r.json.vehicles[0].brand, 'Fiat');
+  assert.equal(r.json.history[0].action, 'notify');
+  r = await req('/admin-api/users.csv', C);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /text\/csv/);
+  r = await req('/admin-api/notify/count?target=all', C);
+  assert.equal(r.json.devices, 1);
+  r = await req('/admin-api/announcements', { ...C, method: 'POST', body: { title: 'Kış lastiği', body: 'Takma zamanı', target: 'all', days: 7 } });
+  assert.equal(r.status, 200);
+  const annId = r.json.announcement.id;
+  r = await req('/admin-api/announcements', { ...C, method: 'POST', body: { title: 'Plus özel', body: 'x', target: 'free' } });
+  r = await req('/api/announcements', { token });
+  assert.deepEqual(r.json.announcements.map((a) => a.title), ['Kış lastiği'], 'Plus üye ücretsiz duyurusunu görmez');
+  await req(`/admin-api/announcements/${annId}/toggle`, { ...C, method: 'POST' });
+  assert.equal((await req('/api/announcements', { token })).json.announcements.length, 0, 'kaldırılan duyuru görünmez');
+  r = await req('/admin-api/log', C);
+  assert.ok(r.json.log.some((l) => l.action === 'plus'));
+
   r = await req(`/admin-api/users/${userId}/disable`, { ...C, method: 'POST', body: { disabled: true } });
   assert.equal((await req('/api/me', { token })).status, 401, 'askıya alınca oturum kapanır');
   r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'sifre12345' } });

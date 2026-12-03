@@ -153,6 +153,18 @@ authed.use('*', async (c, next) => {
 
 authed.get('/me', (c) => c.json({ user: userJson(c.get('user')) }));
 
+// Uygulama içi duyurular: kullanıcının planına uyan, yayında ve süresi geçmemiş olanlar
+authed.get('/announcements', async (c) => {
+  const plus = userJson(c.get('user')).plus;
+  const { rows } = await q(
+    `SELECT id, title, body, created_at FROM announcements
+     WHERE active AND (expires_at IS NULL OR expires_at > now()) AND target IN ('all', $1)
+     ORDER BY created_at DESC LIMIT 5`,
+    [plus ? 'plus' : 'free'],
+  );
+  return c.json({ announcements: rows });
+});
+
 authed.post('/auth/logout', async (c) => {
   await q('DELETE FROM sessions WHERE token_hash = $1', [tokenHash(c.get('token'))]);
   return c.json({ ok: true });

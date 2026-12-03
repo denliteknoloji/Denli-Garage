@@ -85,6 +85,19 @@ export default function Expenses() {
                 );
               })}
             </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                tap();
+                router.push('/istatistik');
+              }}
+              style={styles.statsLink}>
+              <Icon name="chart" color={colors.green} size={18} />
+              <T variant="h3" color={colors.green} style={{ flex: 1 }}>
+                Detaylı istatistik
+              </T>
+              <Icon name="chevron" color={colors.green} size={18} />
+            </Pressable>
             {cats.length > 0 ? (
               <View style={{ gap: 6 }}>
                 {cats.map(([c, v]) => (
@@ -151,6 +164,14 @@ const styles = StyleSheet.create({
   barCol: { flex: 1, alignItems: 'center', gap: 6, height: '100%' },
   barTrack: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   bar: { width: '100%', borderRadius: radius.sm },
+  statsLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingVertical: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.line,
+  },
   catRow: { flexDirection: 'row', justifyContent: 'space-between' },
   item: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 12 },
   itemBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line },

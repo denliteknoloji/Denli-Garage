@@ -12,7 +12,7 @@ export function toISO(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function fromISO(iso: string): Date {
+export function fromISO(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d);
 }

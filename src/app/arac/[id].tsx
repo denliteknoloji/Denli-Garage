@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { DateField } from '@/components/date-field';
 import { Icon } from '@/components/icons';
@@ -7,9 +7,13 @@ import { ReminderRow } from '@/components/reminder-row';
 import { Button, Row, Screen, T, tap } from '@/components/ui';
 import { vehicleName, VehicleHero } from '@/components/vehicle-hero';
 import { odometerUnit, TYPE_LABEL } from '@/lib/catalog';
+import { useAuth } from '@/lib/auth';
 import { confirm } from '@/lib/confirm';
-import { formatTR } from '@/lib/dates';
+import { formatTR, relativeDays, todayISO } from '@/lib/dates';
+import { IS_DEMO } from '@/lib/demo';
 import { formatNumber, formatTL } from '@/lib/format';
+import { flipSummary, planStatus, type PlanStatus } from '@/lib/insights';
+import { shareReport } from '@/lib/report';
 import { remindersFor, useStore } from '@/lib/store';
 import { colors, fonts, radius, space } from '@/theme';
 
@@ -25,9 +29,19 @@ function Section({ title, action, children }: { title: string; action?: React.Re
   );
 }
 
+const LEVEL_COLOR: Record<PlanStatus['level'], string> = { ok: colors.ok, soon: colors.warn, due: colors.danger, unknown: colors.line };
+
+function planText(st: PlanStatus, unit: string): string {
+  const parts: string[] = [];
+  if (st.kmLeft != null) parts.push(st.kmLeft > 0 ? `${formatNumber(st.kmLeft)} ${unit} kaldı` : `${formatNumber(-st.kmLeft)} ${unit} geçti`);
+  if (st.daysLeft != null) parts.push(relativeDays(st.daysLeft));
+  return parts.join(' · ') || 'Son yapıldığı km/tarih girilmedi';
+}
+
 export default function VehicleDetail() {
   const { id, yeni } = useLocalSearchParams<{ id: string; yeni?: string }>();
-  const { state, updateVehicle, removeVehicle } = useStore();
+  const { state, updateVehicle, updatePlan, removeVehicle } = useStore();
+  const { user } = useAuth();
   const { width } = useWindowDimensions();
   const v = state.vehicles.find((x) => x.id === id);
 
@@ -40,7 +54,24 @@ export default function VehicleDetail() {
     );
   }
 
-  const reminders = remindersFor(v);
+  const reminders = remindersFor(v, state.plans);
+  const plans = state.plans.filter((p) => p.vehicleId === v.id).map((p) => ({ p, st: planStatus(p, v.odometer, v.type === 'traktor') }));
+  const flip = flipSummary(v, state.expenses);
+
+  const report = () => {
+    if (!IS_DEMO && !user?.plus) {
+      router.push('/plus');
+      return;
+    }
+    const run = (withPrices: boolean) =>
+      shareReport(v, state, withPrices).catch(() => Alert.alert('Rapor oluşturulamadı', 'Biraz sonra tekrar dene.'));
+    if (Platform.OS === 'web') return void run(false);
+    Alert.alert('Araç geçmişi raporu', 'Alıcıya göstereceksen tutarları gizlemeni öneririz.', [
+      { text: 'Tutarlar gizli', onPress: () => run(false) },
+      { text: 'Tüm masraflarla', onPress: () => run(true) },
+      { text: 'Vazgeç', style: 'cancel' },
+    ]);
+  };
   const expenses = state.expenses.filter((e) => e.vehicleId === v.id).sort((a, b) => (a.date < b.date ? 1 : -1));
   const total = expenses.reduce((s, e) => s + e.amount, 0);
   const unit = odometerUnit(v.type);
@@ -97,6 +128,22 @@ export default function VehicleDetail() {
           onPress={() => router.push({ pathname: '/masraf/yeni', params: { vehicleId: v.id } })}
         />
       </View>
+      <View style={styles.qaRow}>
+        <Button
+          title="İstatistik"
+          variant="ghost"
+          style={{ flex: 1 }}
+          icon={<Icon name="chart" color={colors.green} size={18} />}
+          onPress={() => router.push({ pathname: '/istatistik', params: { vehicleId: v.id } })}
+        />
+        <Button
+          title="PDF rapor"
+          variant="ghost"
+          style={{ flex: 1 }}
+          icon={<Icon name="share" color={colors.green} size={18} />}
+          onPress={report}
+        />
+      </View>
 
       {missingDates.length > 0 ? (
         <View style={styles.complete}>
@@ -118,6 +165,86 @@ export default function VehicleDetail() {
           <T variant="small">{"MTV her yıl Ocak ve Temmuz ayı sonuna kadar iki taksitte ödenir. Tarihleri Düzenle'den değiştirebilirsin."}</T>
         </Section>
       ) : null}
+
+      <Section
+        title="Bakım planı"
+        action={
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => router.push({ pathname: '/bakim', params: { vehicleId: v.id } })}
+            style={styles.headerBtn}>
+            <Icon name="plus" color={colors.green} size={18} />
+            <Text style={styles.headerBtnText}>Ekle</Text>
+          </Pressable>
+        }>
+        {plans.length === 0 ? (
+          <T color={colors.muted}>Yağ, filtre, triger… Her X {unit} ya da Y ayda bir yapılacakları ekle, zamanı gelince hatırlatalım.</T>
+        ) : (
+          plans.map(({ p, st }) => (
+            <View key={p.id} style={styles.plan}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${p.title} planını düzenle`}
+                onPress={() => router.push({ pathname: '/bakim', params: { vehicleId: v.id, planId: p.id } })}
+                style={styles.planMain}>
+                <View style={[styles.planDot, { backgroundColor: LEVEL_COLOR[st.level] }]} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <T variant="h3">{p.title}</T>
+                  <T variant="small">{planText(st, unit)}</T>
+                </View>
+              </Pressable>
+              {st.level === 'due' || st.level === 'soon' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${p.title} yapıldı`}
+                  hitSlop={8}
+                  onPress={async () => {
+                    if (await confirm('Bakım yapıldı mı?', `${p.title} bugün ve ${v.odometer != null ? `${formatNumber(v.odometer)} ${unit}` : 'güncel km'} ile kaydedilecek.`)) {
+                      updatePlan(p.id, { lastKm: v.odometer, lastDate: todayISO() });
+                    }
+                  }}
+                  style={styles.doneBtn}>
+                  <Text style={styles.doneText}>Yapıldı</Text>
+                </Pressable>
+              ) : (
+                <Icon name="chevron" color={colors.muted} size={18} />
+              )}
+            </View>
+          ))
+        )}
+      </Section>
+
+      <Section
+        title="Al-sat"
+        action={
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => router.push({ pathname: '/alsat', params: { vehicleId: v.id } })}
+            style={styles.headerBtn}>
+            <Icon name={flip ? 'edit' : 'plus'} color={colors.green} size={18} />
+            <Text style={styles.headerBtnText}>{flip ? 'Düzenle' : 'Ekle'}</Text>
+          </Pressable>
+        }>
+        {flip ? (
+          <View style={styles.flip}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <T variant="label">{flip.sold ? 'Net kâr' : flip.sale != null ? 'Tahmini kâr' : 'Toplam maliyet'}</T>
+              <T variant="h2" color={flip.profit == null ? colors.ink : flip.profit >= 0 ? colors.ok : colors.danger}>
+                {formatTL(flip.profit ?? flip.purchase + flip.costs)}
+              </T>
+              <T variant="small">
+                Alış {formatTL(flip.purchase)} · Masraf {formatTL(flip.costs)}
+                {flip.days != null ? ` · ${flip.days} gün` : ''}
+              </T>
+            </View>
+            {flip.sold ? <Text style={styles.soldBadge}>SATILDI</Text> : null}
+          </View>
+        ) : (
+          <T color={colors.muted}>Alış ve satış fiyatını gir; masrafları düşüp kârını hesaplayalım.</T>
+        )}
+      </Section>
 
       <Section
         title="Masraflar"
@@ -172,4 +299,29 @@ const styles = StyleSheet.create({
   qaRow: { flexDirection: 'row', gap: space.sm },
   complete: { gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: '#FBF1D3' },
   total: { fontFamily: fonts.bold, fontSize: 17, color: colors.ink },
+  plan: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  planMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  planDot: { width: 10, height: 10, borderRadius: 5 },
+  doneBtn: { paddingHorizontal: 12, minHeight: 34, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.green },
+  doneText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.cream },
+  flip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.lg,
+    borderRadius: radius.md,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+  },
+  soldBadge: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.6, color: colors.night, backgroundColor: colors.brass, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' },
 });

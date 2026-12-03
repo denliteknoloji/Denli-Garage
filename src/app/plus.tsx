@@ -19,9 +19,9 @@ const FEATURES = [
   'Sınırsız araç: otomobil, motosiklet, traktör',
   'Fiş okutma: fotoğrafını çek, tutar, tarih ve kategori kendiliğinden dolsun',
   'Sınırsız belge fotoğrafı (ücretsizde 3)',
-  'Tüm araçların hatırlatmaları ve masrafları tek hesapta',
+  'Araç geçmişi raporu (PDF): satarken alıcıya bakım geçmişini göster',
 ];
-const SOON = ['Araç karnesi PDF', 'Excel ve PDF dışa aktarma'];
+const SOON = ['Aile ile ortak garaj', 'Ana ekran widget'];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

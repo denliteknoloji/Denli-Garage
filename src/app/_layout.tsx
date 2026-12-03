@@ -69,6 +69,9 @@ export default function RootLayout() {
           <Stack.Screen name="belge/foto" options={{ title: 'Belge', presentation: 'modal' }} />
           <Stack.Screen name="plus" options={{ title: 'Denli Garage Plus', presentation: 'modal' }} />
           <Stack.Screen name="hesap" options={{ title: 'Hesap bilgileri' }} />
+          <Stack.Screen name="istatistik" options={{ title: 'İstatistikler' }} />
+          <Stack.Screen name="bakim" options={{ title: 'Bakım planı', presentation: 'modal' }} />
+          <Stack.Screen name="alsat" options={{ title: 'Al-sat', presentation: 'modal' }} />
         </Stack>
         </AuthProvider>
       </StoreProvider>

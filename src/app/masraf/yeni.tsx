@@ -13,7 +13,7 @@ import { useAuth } from '@/lib/auth';
 import { pickPhoto } from '@/lib/camera';
 import { formatTR, toISO, todayISO } from '@/lib/dates';
 import { IS_DEMO } from '@/lib/demo';
-import { formatNumber, parseAmount, parseIntSafe } from '@/lib/format';
+import { parseAmount, parseIntSafe } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { EXPENSE_CATEGORIES, type ExpenseCategory } from '@/lib/types';
 import { colors, fonts, radius, space } from '@/theme';
@@ -40,7 +40,7 @@ function yesterdayISO(): string {
 export default function NewExpense() {
   const params = useLocalSearchParams<{ vehicleId?: string; kategori?: string; okut?: string }>();
   const { user } = useAuth();
-  const { state, addExpense } = useStore();
+  const { state, addExpense, updateVehicle } = useStore();
   const { vehicles } = state;
 
   const initialCat = EXPENSE_CATEGORIES.find((c) => c === params.kategori) ?? null;
@@ -51,6 +51,7 @@ export default function NewExpense() {
   const [otherDate, setOtherDate] = useState<string | null>(null);
   const [odo, setOdo] = useState('');
   const [note, setNote] = useState('');
+  const [liters, setLiters] = useState('');
   const [more, setMore] = useState(false);
   const [tried, setTried] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -76,7 +77,8 @@ export default function NewExpense() {
         setDateMode('diger');
         setOtherDate(r.date);
       }
-      const noteText = [r.merchant, r.liters ? `${formatNumber(r.liters)} L` : null].filter(Boolean).join(' · ');
+      if (r.liters) setLiters(String(r.liters).replace('.', ','));
+      const noteText = r.merchant ?? '';
       if (noteText) {
         setNote(noteText);
         setMore(true);
@@ -119,7 +121,12 @@ export default function NewExpense() {
   const save = () => {
     setTried(true);
     if (!valid || !category || !amountNum || !date) return;
-    addExpense({ vehicleId, category, amount: amountNum, date, odometer: parseIntSafe(odo), note: note.trim() });
+    const odometer = parseIntSafe(odo);
+    const lt = category === 'Yakıt' ? parseAmount(liters) : null;
+    addExpense({ vehicleId, category, amount: amountNum, date, odometer, note: note.trim(), liters: lt || null });
+    // Girilen km araçtakinden yüksekse aracın kilometresini de güncelle
+    const v = vehicles.find((x) => x.id === vehicleId);
+    if (v && odometer != null && (v.odometer == null || odometer > v.odometer)) updateVehicle(v.id, { odometer });
     router.back();
   };
 
@@ -179,6 +186,7 @@ export default function NewExpense() {
                     onPress={() => {
                       tap();
                       setCategory(c);
+                      if (c === 'Yakıt') setMore(true);
                     }}
                     style={[styles.cat, on && styles.catOn]}>
                     <Icon name={CAT_ICON[c]} color={on ? colors.brass : colors.green} size={22} />
@@ -234,10 +242,24 @@ export default function NewExpense() {
                 value={odo}
                 onChangeText={(t) => setOdo(t.replace(/\D/g, ''))}
                 keyboardType="number-pad"
-                placeholder="Kilometre (isteğe bağlı)"
+                placeholder={category === 'Yakıt' ? 'Kilometre (tüketim hesabı için)' : 'Kilometre (isteğe bağlı)'}
                 placeholderTextColor="#9AA59F"
                 style={styles.input}
               />
+              {category === 'Yakıt' ? (
+                <>
+                  <TextInput
+                    value={liters}
+                    onChangeText={(t) => setLiters(t.replace(/[^\d.,]/g, ''))}
+                    keyboardType="decimal-pad"
+                    placeholder="Litre (örn. 38,5)"
+                    placeholderTextColor="#9AA59F"
+                    style={styles.input}
+                    accessibilityLabel="Litre"
+                  />
+                  <T variant="small">Depoyu her doldurduğunda km ve litreyi yaz; ortalama tüketimini (L/100 km) hesaplayalım.</T>
+                </>
+              ) : null}
             </View>
           ) : (
             <Pressable onPress={() => setMore(true)} style={styles.more}>

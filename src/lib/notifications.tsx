@@ -11,7 +11,7 @@ import { formatTR } from './dates';
 import { IS_DEMO } from './demo';
 import { loadRaw, saveRaw } from './storage';
 import { remindersFor, useStore } from './store';
-import type { Vehicle } from './types';
+import type { MaintenancePlan, Vehicle } from './types';
 
 const PUSH_KEY = 'denli-garage:push-token';
 const projectId: string | undefined = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
@@ -54,13 +54,13 @@ export async function unregisterPush() {
 const OFFSETS = [7, 1, 0]; // gün kala
 
 /** Tüm hatırlatmaları yeniden kurar: 7 gün kala, 1 gün kala ve günü geldiğinde saat 10:00'da. */
-async function scheduleReminders(vehicles: Vehicle[]) {
+async function scheduleReminders(vehicles: Vehicle[], plans: MaintenancePlan[]) {
   if (!(await ensurePermission(false))) return;
   await Notifications.cancelAllScheduledNotificationsAsync();
   const items: { date: Date; title: string; body: string }[] = [];
   for (const v of vehicles) {
     const name = v.nickname || [v.brand, v.model].filter(Boolean).join(' ') || v.plate || 'Aracın';
-    for (const r of remindersFor(v)) {
+    for (const r of remindersFor(v, plans)) {
       for (const off of OFFSETS) {
         if (r.days < off) continue;
         const [y, m, d] = r.date.split('-').map(Number);
@@ -89,15 +89,18 @@ export function Notifier() {
   useEffect(() => {
     if (IS_DEMO || !user) return;
     registerPush()
-      .then(() => scheduleReminders(state.vehicles))
-      .catch((e) => console.warn('push kaydı', e?.message));
+      .catch((e) => console.warn('push kaydı', e?.message))
+      .finally(() => scheduleReminders(state.vehicles, state.plans).catch(() => {}));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const key = JSON.stringify(state.vehicles.map((v) => [v.id, v.nickname, v.brand, v.model, v.plate, v.type, v.inspectionDate, v.insuranceEnd, v.cascoEnd]));
+  const key = JSON.stringify([
+    state.vehicles.map((v) => [v.id, v.nickname, v.brand, v.model, v.plate, v.type, v.inspectionDate, v.insuranceEnd, v.cascoEnd, v.soldDate]),
+    state.plans.map((p) => [p.id, p.title, p.everyMonths, p.lastDate]),
+  ]);
   useEffect(() => {
     if (IS_DEMO) return;
-    scheduleReminders(state.vehicles).catch((e) => console.warn('hatırlatma', e?.message));
+    scheduleReminders(state.vehicles, state.plans).catch((e) => console.warn('hatırlatma', e?.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 

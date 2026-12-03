@@ -28,7 +28,11 @@ export type IconName =
   | 'camera'
   | 'receipt'
   | 'mail'
-  | 'lock';
+  | 'lock'
+  | 'chart'
+  | 'share'
+  | 'tag'
+  | 'download';
 
 export function Icon({ name, size = 22, color = colors.ink }: { name: IconName; size?: number; color?: string }) {
   const p = { stroke: color, strokeWidth: 1.8, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -103,6 +107,15 @@ export function Icon({ name, size = 22, color = colors.ink }: { name: IconName; 
       {name === 'receipt' && <Path {...p} d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4v-17ZM9 8h6M9 11.5h6M9 15h3.5" />}
       {name === 'mail' && <Path {...p} d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" />}
       {name === 'lock' && <Path {...p} d="M6.5 11h11v8.5h-11V11Zm2.5 0V8a3 3 0 0 1 6 0v3" />}
+      {name === 'chart' && <Path {...p} d="M4 20h16M7 16.5v-5M12 16.5v-9M17 16.5v-7" />}
+      {name === 'share' && <Path {...p} d="M12 15V4m0 0L8 8m4-4 4 4M6 12v7.5h12V12" />}
+      {name === 'tag' && (
+        <>
+          <Path {...p} d="M3.5 12.2V4.5h7.7l9.3 9.3-7.7 7.7-9.3-9.3Z" />
+          <Circle {...p} cx={8} cy={9} r={1.4} />
+        </>
+      )}
+      {name === 'download' && <Path {...p} d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14" />}
     </Svg>
   );
 }

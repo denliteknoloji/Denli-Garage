@@ -5,13 +5,16 @@ import { FREE_VEHICLE_LIMIT } from '@/lib/types';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Announcements } from '@/components/announcements';
 import { Icon, type IconName } from '@/components/icons';
 import { urgencyColor } from '@/components/reminder-row';
 import { Button, T, tap } from '@/components/ui';
 import { VehicleArt } from '@/components/vehicle-art';
 import { VehicleHero, vehicleName } from '@/components/vehicle-hero';
 import { formatTR, monthKey, relativeDays, todayISO } from '@/lib/dates';
-import { formatTL } from '@/lib/format';
+import { odometerUnit } from '@/lib/catalog';
+import { formatNumber, formatTL } from '@/lib/format';
+import { planStatus } from '@/lib/insights';
 import { remindersFor, useStore } from '@/lib/store';
 import { colors, fonts, radius, space } from '@/theme';
 
@@ -63,10 +66,15 @@ export default function Garage() {
   }
 
   const current = vehicles.find((v) => v.id === selectedId) ?? vehicles[0];
-  const reminders = remindersFor(current);
+  const reminders = remindersFor(current, state.plans);
   const next = reminders[0];
   const rest = reminders.slice(1);
   const missing = !current.inspectionDate || !current.insuranceEnd;
+  // Km'si yaklaşan ya da geçen bakım planları (tarih bazlı olanlar zaten hatırlatmalarda)
+  const kmDue = state.plans
+    .filter((p) => p.vehicleId === current.id)
+    .map((p) => ({ p, st: planStatus(p, current.odometer, current.type === 'traktor') }))
+    .filter(({ st }) => st.kmLeft != null && st.kmLeft <= (current.type === 'traktor' ? 50 : 1000));
 
   const thisMonth = monthKey(todayISO());
   const monthTotal = expenses
@@ -80,6 +88,8 @@ export default function Garage() {
           <T variant="title">Garaj</T>
           <T variant="label">{vehicles.length === 1 ? '1 araç' : `${vehicles.length} araç`}</T>
         </View>
+
+        <Announcements />
 
         {/* Araç seçici: her araç bir çip; + yeni araç (sınırdaysa Plus) */}
         <ScrollView
@@ -130,6 +140,20 @@ export default function Garage() {
           <QuickAction icon="wrench" label="Bakım" onPress={() => router.push({ pathname: '/masraf/yeni', params: { kategori: 'Bakım', vehicleId: current.id } })} />
           <QuickAction icon="doc" label="Belge" onPress={() => router.push('/belge/yeni')} />
         </View>
+
+        {kmDue.map(({ p, st }) => (
+          <Pressable
+            key={p.id}
+            accessibilityRole="button"
+            onPress={() => router.push({ pathname: '/arac/[id]', params: { id: current.id } })}
+            style={[styles.kmDue, st.kmLeft! <= 0 && { borderColor: colors.danger }]}>
+            <Icon name="wrench" color={st.kmLeft! <= 0 ? colors.danger : colors.warn} size={20} />
+            <Text style={styles.kmDueText} numberOfLines={2}>
+              {p.title}: {st.kmLeft! > 0 ? `${formatNumber(st.kmLeft!)} ${odometerUnit(current.type)} kaldı` : 'zamanı geldi'}
+            </Text>
+            <Icon name="chevron" color={colors.muted} size={18} />
+          </Pressable>
+        ))}
 
         {next ? (
           <Pressable onPress={() => router.push({ pathname: '/arac/[id]', params: { id: current.id } })} style={styles.next}>
@@ -190,6 +214,17 @@ export default function Garage() {
 }
 
 const styles = StyleSheet.create({
+  kmDue: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.warn,
+    backgroundColor: colors.white,
+  },
+  kmDueText: { flex: 1, fontFamily: fonts.semibold, fontSize: 14, color: colors.ink },
   root: { flex: 1, backgroundColor: colors.paper },
   content: { padding: space.lg, paddingBottom: 130, gap: space.lg },
   header: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', marginTop: space.sm },

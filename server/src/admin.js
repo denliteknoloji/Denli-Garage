@@ -16,6 +16,9 @@ const fail = (c, status, error) => c.json({ error }, status);
 
 export const admin = new Hono();
 
+const log = (action, detail = '', userId = null) =>
+  q('INSERT INTO admin_log (action, detail, user_id) VALUES ($1, $2, $3)', [action, String(detail).slice(0, 300), userId]).catch(() => {});
+
 // Çapraz site istekleri engellensin: çerez SameSite=Strict + değiştiren her istekte özel başlık.
 admin.use('*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'denli-admin') return fail(c, 403, 'forbidden');
@@ -69,8 +72,57 @@ guarded.get('/stats', async (c) => {
       (SELECT count(*) FROM users WHERE last_seen_at > now() - interval '7 days')::int AS active7,
       (SELECT count(DISTINCT user_id) FROM push_tokens)::int AS reachable,
       (SELECT COALESCE(sum(jsonb_array_length(data->'vehicles')), 0) FROM user_data)::int AS vehicles,
-      (SELECT COALESCE(sum(jsonb_array_length(data->'expenses')), 0) FROM user_data)::int AS expenses`);
-  return c.json(rows[0]);
+      (SELECT COALESCE(sum(jsonb_array_length(data->'expenses')), 0) FROM user_data)::int AS expenses,
+      (SELECT COALESCE(sum(jsonb_array_length(COALESCE(data->'docs', '[]'))), 0) FROM user_data)::int AS docs,
+      (SELECT COALESCE(sum(jsonb_array_length(COALESCE(data->'plans', '[]'))), 0) FROM user_data)::int AS plans,
+      (SELECT count(*) FROM users WHERE plus_until > now() AND plus_until < now() + interval '7 days')::int AS "plusExpiring",
+      (SELECT count(*) FROM users WHERE created_at > now() - interval '1 day')::int AS new1,
+      (SELECT count(*) FROM users WHERE last_seen_at > now() - interval '1 day')::int AS active1,
+      (SELECT count(*) FROM users WHERE disabled)::int AS disabled,
+      (SELECT count(*) FROM files)::int AS files`);
+  const series = await q(`
+    SELECT to_char(d, 'YYYY-MM-DD') AS day,
+      (SELECT count(*) FROM users WHERE created_at::date = d)::int AS signups,
+      (SELECT count(*) FROM users WHERE last_seen_at::date = d)::int AS active
+    FROM generate_series(current_date - 29, current_date, interval '1 day') AS d`);
+  const providers = await q(`
+    SELECT count(*) FILTER (WHERE password_hash IS NOT NULL)::int AS password,
+      count(*) FILTER (WHERE google_sub IS NOT NULL)::int AS google,
+      count(*) FILTER (WHERE apple_sub IS NOT NULL)::int AS apple FROM users`);
+  const platforms = await q(`SELECT COALESCE(platform, 'bilinmiyor') AS platform, count(DISTINCT user_id)::int AS n FROM sessions GROUP BY 1 ORDER BY 2 DESC`);
+  const types = await q(`
+    SELECT v->>'type' AS type, count(*)::int AS n
+    FROM user_data, jsonb_array_elements(data->'vehicles') v GROUP BY 1 ORDER BY 2 DESC`);
+  const brands = await q(`
+    SELECT v->>'brand' AS brand, count(*)::int AS n
+    FROM user_data, jsonb_array_elements(data->'vehicles') v WHERE COALESCE(v->>'brand', '') <> ''
+    GROUP BY 1 ORDER BY 2 DESC LIMIT 8`);
+  return c.json({
+    ...rows[0],
+    series: series.rows,
+    providers: providers.rows[0],
+    platforms: platforms.rows,
+    types: types.rows,
+    brands: brands.rows,
+  });
+});
+
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+guarded.get('/users.csv', async (c) => {
+  const { rows } = await q(`SELECT ${USER_COLS} FROM users u LEFT JOIN user_data d ON d.user_id = u.id ORDER BY u.created_at DESC`);
+  const head = ['ID', 'Ad', 'E-posta', 'Giriş', 'Plus bitiş', 'Araç', 'Cihaz', 'Askıda', 'Kayıt', 'Son görülme'];
+  const lines = rows.map((r) => {
+    const u = adminUser(r);
+    const prov = [u.providers.password && 'E-posta', u.providers.google && 'Google', u.providers.apple && 'Apple'].filter(Boolean).join(' ');
+    return [u.id, u.name, u.email, prov, u.plus ? new Date(u.plusUntil).toISOString().slice(0, 10) : '', u.vehicles, u.devices, u.disabled ? 'evet' : '', new Date(u.createdAt).toISOString(), new Date(u.lastSeenAt).toISOString()]
+      .map(csvCell)
+      .join(';');
+  });
+  await log('export', `${rows.length} üye CSV`);
+  c.header('content-type', 'text/csv; charset=utf-8');
+  c.header('content-disposition', `attachment; filename="denli-garage-uyeler-${new Date().toISOString().slice(0, 10)}.csv"`);
+  return c.body('\ufeff' + [head.map(csvCell).join(';'), ...lines].join('\n'));
 });
 
 const USER_COLS = `u.*, (SELECT count(*) FROM push_tokens t WHERE t.user_id = u.id)::int AS devices,
@@ -118,6 +170,41 @@ guarded.use('/users/:id/*', async (c, next) => {
   await next();
 });
 
+guarded.get('/users/:id', async (c) => {
+  if (!UUID_RE.test(c.req.param('id'))) return fail(c, 400, 'Geçersiz kullanıcı.');
+  const { rows } = await q(`SELECT ${USER_COLS}, d.data, d.updated_at AS synced_at FROM users u LEFT JOIN user_data d ON d.user_id = u.id WHERE u.id = $1`, [
+    c.req.param('id'),
+  ]);
+  const r = rows[0];
+  if (!r) return fail(c, 404, 'Kullanıcı bulunamadı.');
+  const data = r.data ?? {};
+  const arr = (k) => (Array.isArray(data[k]) ? data[k] : []);
+  const expenses = arr('expenses');
+  const sessions = await q('SELECT platform, created_at, last_used_at FROM sessions WHERE user_id = $1 ORDER BY last_used_at DESC', [r.id]);
+  const devices = await q('SELECT platform, updated_at FROM push_tokens WHERE user_id = $1 ORDER BY updated_at DESC', [r.id]);
+  const files = await q('SELECT count(*)::int AS n, COALESCE(sum(size), 0)::bigint AS bytes FROM files WHERE user_id = $1', [r.id]);
+  const history = await q('SELECT action, detail, created_at FROM admin_log WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20', [r.id]);
+  // Gizlilik: masraf/belge içerikleri gösterilmez; yalnız araç kimliği ve sayılar.
+  return c.json({
+    user: adminUser(r),
+    syncedAt: r.synced_at,
+    vehicles: arr('vehicles').map((v) => ({ type: v.type, brand: v.brand, model: v.model, year: v.year, plate: v.plate, odometer: v.odometer })),
+    counts: { expenses: expenses.length, docs: arr('docs').length, plans: arr('plans').length, files: files.rows[0].n },
+    fileBytes: Number(files.rows[0].bytes),
+    spend: expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0),
+    sessions: sessions.rows,
+    devices: devices.rows,
+    history: history.rows,
+  });
+});
+
+// Tüm cihazlardan çıkış yaptır
+guarded.post('/users/:id/logout', async (c) => {
+  const { rowCount } = await q('DELETE FROM sessions WHERE user_id = $1', [c.req.param('id')]);
+  await log('logout', `${rowCount} oturum kapatıldı`, c.req.param('id'));
+  return c.json({ ok: true, closed: rowCount });
+});
+
 // Plus ver / uzat / kaldır. days > 0: bugünden ya da mevcut bitişten itibaren uzatır. days = 0: kaldırır.
 guarded.post('/users/:id/plus', async (c) => {
   const { days } = await c.req.json().catch(() => ({}));
@@ -131,6 +218,7 @@ guarded.post('/users/:id/plus', async (c) => {
     n === 0 ? [c.req.param('id')] : [c.req.param('id'), n],
   );
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
+  await log('plus', n === 0 ? 'Plus kaldırıldı' : `+${n} gün Plus`, c.req.param('id'));
   return c.json({ ok: true });
 });
 
@@ -140,6 +228,7 @@ guarded.post('/users/:id/disable', async (c) => {
   const { rows } = await q('UPDATE users SET disabled = $2 WHERE id = $1 RETURNING id', [c.req.param('id'), !!disabled]);
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
   if (disabled) await q('DELETE FROM sessions WHERE user_id = $1', [c.req.param('id')]);
+  await log('disable', disabled ? 'Askıya alındı' : 'Askı kaldırıldı', c.req.param('id'));
   return c.json({ ok: true });
 });
 
@@ -147,24 +236,79 @@ guarded.post('/users/:id/delete', async (c) => {
   const { rows } = await q('DELETE FROM users WHERE id = $1 RETURNING id', [c.req.param('id')]);
   if (!rows[0]) return fail(c, 404, 'Kullanıcı bulunamadı.');
   await removeUserFiles(c.req.param('id'));
+  await log('delete', 'Hesap silindi', c.req.param('id'));
   return c.json({ ok: true });
 });
 
+function parseTarget(target, userId) {
+  const tgt = String(target ?? '');
+  if (tgt === 'user') return UUID_RE.test(String(userId ?? '')) ? `user:${userId}` : null;
+  return ['all', 'plus', 'free'].includes(tgt) ? tgt : null;
+}
+
+// Göndermeden önce kaç cihaza ulaşacağını göster
+guarded.get('/notify/count', async (c) => {
+  const tgt = parseTarget(c.req.query('target'), c.req.query('userId'));
+  if (!tgt) return c.json({ devices: 0 });
+  return c.json({ devices: (await tokensFor(tgt)).length });
+});
+
 guarded.post('/notify', async (c) => {
-  const { title, body, target, userId } = await c.req.json().catch(() => ({}));
+  const { title, body, target, userId, announce } = await c.req.json().catch(() => ({}));
   const t = String(title ?? '').trim();
   const b = String(body ?? '').trim();
   if (!t || t.length > 65) return fail(c, 400, 'Başlık 1-65 karakter olmalı.');
   if (!b || b.length > 240) return fail(c, 400, 'Mesaj 1-240 karakter olmalı.');
-  let tgt = String(target ?? '');
-  if (tgt === 'user') {
-    if (!UUID_RE.test(String(userId ?? ''))) return fail(c, 400, 'Kullanıcı seç.');
-    tgt = `user:${userId}`;
-  } else if (!['all', 'plus', 'free'].includes(tgt)) return fail(c, 400, 'Hedef seç.');
+  const tgt = parseTarget(target, userId);
+  if (!tgt) return fail(c, 400, target === 'user' ? 'Kullanıcı seç.' : 'Hedef seç.');
+  // İstenirse uygulama içi duyuru olarak da yayınla (push almayanlar da görür; tek üyeye değil)
+  if (announce && !tgt.startsWith('user:')) {
+    await q('INSERT INTO announcements (title, body, target) VALUES ($1, $2, $3)', [t, b, tgt]);
+  }
   const tokens = await tokensFor(tgt);
   const { sent, failed } = await sendPush(tokens, t, b);
   await q('INSERT INTO notifications (title, body, target, sent, failed) VALUES ($1, $2, $3, $4, $5)', [t, b, tgt, sent, failed]);
+  await log('notify', `${t} → ${tgt} (${sent}/${tokens.length})`, tgt.startsWith('user:') ? tgt.slice(5) : null);
   return c.json({ devices: tokens.length, sent, failed });
+});
+
+// ---- Uygulama içi duyurular ----
+guarded.get('/announcements', async (c) => {
+  const { rows } = await q('SELECT * FROM announcements ORDER BY created_at DESC LIMIT 50');
+  return c.json({ announcements: rows });
+});
+
+guarded.post('/announcements', async (c) => {
+  const { title, body, target, days } = await c.req.json().catch(() => ({}));
+  const t = String(title ?? '').trim();
+  const b = String(body ?? '').trim();
+  if (!t || t.length > 65) return fail(c, 400, 'Başlık 1-65 karakter olmalı.');
+  if (!b || b.length > 240) return fail(c, 400, 'Mesaj 1-240 karakter olmalı.');
+  if (!['all', 'plus', 'free'].includes(target)) return fail(c, 400, 'Hedef seç.');
+  const d = Number(days) || 0;
+  if (!Number.isInteger(d) || d < 0 || d > 365) return fail(c, 400, 'Süre 0-365 gün olmalı.');
+  const { rows } = await q(
+    `INSERT INTO announcements (title, body, target, expires_at) VALUES ($1, $2, $3, CASE WHEN $4::int > 0 THEN now() + make_interval(days => $4::int) END) RETURNING *`,
+    [t, b, target, d],
+  );
+  await log('announce', `${t} → ${target}`);
+  return c.json({ announcement: rows[0] });
+});
+
+guarded.post('/announcements/:id/toggle', async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return fail(c, 400, 'Geçersiz duyuru.');
+  const { rows } = await q('UPDATE announcements SET active = NOT active WHERE id = $1 RETURNING active, title', [id]);
+  if (!rows[0]) return fail(c, 404, 'Duyuru bulunamadı.');
+  await log('announce', `${rows[0].title}: ${rows[0].active ? 'yayında' : 'kaldırıldı'}`);
+  return c.json({ active: rows[0].active });
+});
+
+guarded.get('/log', async (c) => {
+  const { rows } = await q(
+    `SELECT l.*, u.email, u.name FROM admin_log l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.created_at DESC LIMIT 100`,
+  );
+  return c.json({ log: rows });
 });
 
 guarded.get('/notifications', async (c) => {

@@ -65,3 +65,24 @@ CREATE TABLE IF NOT EXISTS files (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS files_user_idx ON files(user_id);
+
+-- Uygulama içi duyuru: push'tan bağımsız, uygulama açılınca Garaj ekranında görünür
+CREATE TABLE IF NOT EXISTS announcements (
+  id         bigserial PRIMARY KEY,
+  title      text NOT NULL,
+  body       text NOT NULL,
+  target     text NOT NULL DEFAULT 'all',   -- all | plus | free
+  active     boolean NOT NULL DEFAULT true,
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Admin işlem geçmişi
+CREATE TABLE IF NOT EXISTS admin_log (
+  id         bigserial PRIMARY KEY,
+  action     text NOT NULL,
+  detail     text NOT NULL DEFAULT '',
+  user_id    uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_log_created_idx ON admin_log(created_at DESC);

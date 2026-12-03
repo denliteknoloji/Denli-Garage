@@ -55,7 +55,8 @@
           "cameraPermission": "Ruhsat, poliçe ve fişlerin fotoğrafını çekmek için kameraya erişmemiz gerekiyor.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,
