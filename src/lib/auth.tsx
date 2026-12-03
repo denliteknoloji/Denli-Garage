@@ -2,7 +2,7 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { ApiError, getToken, request, setToken, type AuthResult, type User } from './api';
 import { loadRaw, saveRaw } from './storage';
@@ -85,6 +85,16 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
       },
     );
   }, [setUser, clearSession]);
+
+  // Uygulama öne gelince ve açıkken 60 sn'de bir hesabı yenile (admin panelden verilen Plus anında görünsün)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && refresh());
+    const id = setInterval(refresh, 60_000);
+    return () => {
+      sub.remove();
+      clearInterval(id);
+    };
+  }, [refresh]);
 
   const signInEmail = useCallback(
     async (mode: 'login' | 'register', email: string, password: string, name?: string) => {

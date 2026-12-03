@@ -38,6 +38,10 @@ adminSite.use(
   }),
 );
 adminSite.route('/admin-api', admin);
+adminSite.use('/*', async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-cache');
+});
 adminSite.use('/*', serveStatic({ root: new URL('../admin', import.meta.url).pathname }));
 
 app.use('*', async (c, next) => (isAdminHost(c) ? adminSite.fetch(c.req.raw, c.env) : next()));
