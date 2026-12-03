@@ -2,13 +2,12 @@ import { router } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { PurchasesPackage } from 'react-native-purchases';
 
 import { GarageMark, Icon } from '@/components/icons';
 import { Button, Card, Screen, T, tap } from '@/components/ui';
 import { useAuth } from '@/lib/auth';
 import { formatTR } from '@/lib/dates';
-import { buy, getPackages, manageSubscriptionsUrl, purchasesAvailable, restore } from '@/lib/purchases';
+import { buy, getPackages, manageSubscriptionsUrl, purchasesAvailable, restore, type PurchasesPackage } from '@/lib/purchases';
 import { useStore } from '@/lib/store';
 import { FREE_VEHICLE_LIMIT } from '@/lib/types';
 import { colors, fonts, space } from '@/theme';
