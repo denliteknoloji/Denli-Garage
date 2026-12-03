@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 
 import { q } from './db.js';
 import { notifyUser, waitForUser } from './events.js';
+import { checkCode, sendCode } from './mail.js';
 import { countImages, deleteImage, FREE_PHOTO_LIMIT, readImage, removeUserFiles, saveImage } from './files.js';
 import { ocr, parseReceipt } from './receipt.js';
 import { clientIp, hashPassword, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
@@ -22,6 +23,7 @@ export function userJson(u) {
     name: u.name,
     plus,
     plusUntil: u.plus_until,
+    emailVerified: !!u.email && !!u.email_verified,
     providers: { password: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub },
   };
 }
@@ -58,6 +60,7 @@ api.post('/auth/register', async (c) => {
     [email.trim().toLowerCase(), hash, cleanName],
   );
   if (!rows[0]) return fail(c, 409, 'Bu e-postayla zaten bir hesap var. Giriş yap.');
+  sendCode(rows[0].id, rows[0].email, 'verify').catch((e) => console.error('doğrulama kodu', e.message));
   return startSession(c, rows[0]);
 });
 
@@ -91,7 +94,7 @@ async function socialLogin(c, column, identity, name) {
       }
     }
     if (!user) {
-      ({ rows } = await q(`INSERT INTO users (${column}, email, name) VALUES ($1, $2, $3) RETURNING *`, [
+      ({ rows } = await q(`INSERT INTO users (${column}, email, name, email_verified) VALUES ($1, $2, $3, $2::text IS NOT NULL) RETURNING *`, [
         identity.sub,
         identity.email,
         name,
@@ -131,6 +134,34 @@ api.post('/auth/apple', async (c) => {
   return socialLogin(c, 'apple_sub', identity, name);
 });
 
+// ---- Şifremi unuttum: e-postaya 6 haneli kod, kodla yeni şifre ----
+api.post('/auth/forgot', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { email } = await c.req.json().catch(() => ({}));
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) return fail(c, 400, 'Geçerli bir e-posta yaz.');
+  const { rows } = await q('SELECT id, email, disabled FROM users WHERE email = $1', [email.trim()]);
+  const u = rows[0];
+  // Hesabın olup olmadığı belli edilmez (e-posta taraması önlenir)
+  if (u && !u.disabled && rateLimit(`forgot:${u.id}`, 3, 15 * 60_000)) {
+    await sendCode(u.id, u.email, 'reset').catch((e) => console.error('sıfırlama kodu', e.message));
+  }
+  return c.json({ ok: true });
+});
+
+api.post('/auth/reset', async (c) => {
+  if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
+  const { email, code, password } = await c.req.json().catch(() => ({}));
+  if (typeof password !== 'string' || password.length < 8 || password.length > 200) return fail(c, 400, 'Yeni şifre en az 8 karakter olmalı.');
+  const { rows } = await q('SELECT * FROM users WHERE email = $1', [String(email ?? '').trim()]);
+  const u = rows[0];
+  if (!u || u.disabled || !(await checkCode(u.id, 'reset', code))) return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  const hash = await hashPassword(password);
+  // Kod e-postaya geldiği için e-posta da doğrulanmış olur; eski oturumlar kapanır.
+  const upd = await q('UPDATE users SET password_hash = $2, email_verified = true WHERE id = $1 RETURNING *', [u.id, hash]);
+  await q('DELETE FROM sessions WHERE user_id = $1', [u.id]);
+  return startSession(c, upd.rows[0]);
+});
+
 // ---- Oturum gerektiren uçlar ----
 const authed = new Hono();
 
@@ -158,9 +189,12 @@ authed.get('/me', (c) => c.json({ user: userJson(c.get('user')) }));
 authed.get('/me/wait', async (c) => {
   const id = c.get('user').id;
   await waitForUser(id, 25_000, c.req.raw.signal);
-  const { rows } = await q('SELECT * FROM users WHERE id = $1', [id]);
+  const { rows } = await q(
+    'SELECT u.*, (SELECT version FROM user_data WHERE user_id = u.id) AS data_version FROM users u WHERE u.id = $1',
+    [id],
+  );
   if (!rows[0] || rows[0].disabled) return fail(c, 401, 'Oturum kapandı.');
-  return c.json({ user: userJson(rows[0]) });
+  return c.json({ user: userJson(rows[0]), dataVersion: rows[0].data_version ?? 0 });
 });
 
 // Uygulama içi duyurular: kullanıcının planına uyan, yayında ve süresi geçmemiş olanlar
@@ -195,6 +229,25 @@ authed.patch('/me', async (c) => {
   return c.json({ user: userJson(rows[0]) });
 });
 
+// E-posta doğrulama: kod gönder / kodu onayla
+authed.post('/me/verify-email/send', async (c) => {
+  const user = c.get('user');
+  if (!user.email) return fail(c, 400, 'Hesabında e-posta yok.');
+  if (user.email_verified) return c.json({ ok: true, already: true });
+  if (!rateLimit(`verify:${user.id}`, 5, 60 * 60_000)) return fail(c, 429, 'Çok fazla kod istendi. Bir saat sonra tekrar dene.');
+  await sendCode(user.id, user.email, 'verify');
+  return c.json({ ok: true });
+});
+
+authed.post('/me/verify-email', async (c) => {
+  const user = c.get('user');
+  const { code } = await c.req.json().catch(() => ({}));
+  if (!(await checkCode(user.id, 'verify', code))) return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  const { rows } = await q('UPDATE users SET email_verified = true WHERE id = $1 RETURNING *', [user.id]);
+  notifyUser(user.id);
+  return c.json({ user: userJson(rows[0]) });
+});
+
 // E-posta ve şifre: Apple/Google ile girenler e-posta+şifre ekleyebilir; şifresi olan değiştirir (mevcut şifreyle).
 authed.post('/me/credentials', async (c) => {
   if (!rateLimit(`cred:${c.get('user').id}`, 10, 15 * 60_000)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
@@ -213,7 +266,12 @@ authed.post('/me/credentials', async (c) => {
   const taken = await q('SELECT 1 FROM users WHERE email = $1 AND id <> $2', [newEmail, user.id]);
   if (taken.rows[0]) return fail(c, 409, 'Bu e-posta başka bir hesapta kayıtlı.');
   const hash = await hashPassword(password);
-  const { rows } = await q('UPDATE users SET email = $2, password_hash = $3 WHERE id = $1 RETURNING *', [user.id, newEmail, hash]);
+  const changed = newEmail !== user.email;
+  const { rows } = await q(
+    'UPDATE users SET email = $2, password_hash = $3, email_verified = CASE WHEN $4 THEN false ELSE email_verified END WHERE id = $1 RETURNING *',
+    [user.id, newEmail, hash, changed],
+  );
+  if (changed) sendCode(user.id, newEmail, 'verify').catch((e) => console.error('doğrulama kodu', e.message));
   // Diğer cihazlardaki oturumlar kapanır, bu cihaz açık kalır.
   await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [user.id, tokenHash(c.get('token'))]);
   return c.json({ user: userJson(rows[0]) });
@@ -294,14 +352,20 @@ authed.put('/data', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => fail(c
        ON CONFLICT (user_id) DO NOTHING RETURNING version, updated_at`,
       [user.id, data],
     );
-    if (rows[0]) return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+    if (rows[0]) {
+      notifyUser(user.id);
+      return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+    }
   } else {
     const { rows } = await q(
       `UPDATE user_data SET data = $2, version = version + 1, updated_at = now()
        WHERE user_id = $1 AND version = $3 RETURNING version, updated_at`,
       [user.id, data, baseVersion],
     );
-    if (rows[0]) return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+    if (rows[0]) {
+      notifyUser(user.id);
+      return c.json({ version: rows[0].version, updatedAt: rows[0].updated_at });
+    }
   }
   // Başka bir cihaz daha yeni veri yazmış: güncel hali dönülür, uygulama birleştirir.
   const cur = await q('SELECT data, version, updated_at FROM user_data WHERE user_id = $1', [user.id]);

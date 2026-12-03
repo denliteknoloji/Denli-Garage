@@ -13,6 +13,7 @@ export interface User {
   name: string | null;
   plus: boolean;
   plusUntil: string | null;
+  emailVerified?: boolean;
   providers: { password: boolean; google: boolean; apple: boolean };
 }
 

@@ -80,7 +80,8 @@ guarded.get('/stats', async (c) => {
       (SELECT count(*) FROM users WHERE created_at > now() - interval '1 day')::int AS new1,
       (SELECT count(*) FROM users WHERE last_seen_at > now() - interval '1 day')::int AS active1,
       (SELECT count(*) FROM users WHERE disabled)::int AS disabled,
-      (SELECT count(*) FROM files)::int AS files`);
+      (SELECT count(*) FROM files)::int AS files,
+      (SELECT count(*) FROM users WHERE email_verified)::int AS verified`);
   const series = await q(`
     SELECT to_char(d, 'YYYY-MM-DD') AS day,
       (SELECT count(*) FROM users WHERE created_at::date = d)::int AS signups,

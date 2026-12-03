@@ -12,3 +12,12 @@ export function confirm(title: string, message: string, okText = 'Sil'): Promise
     ]);
   });
 }
+
+/** Araç silme onayı (detay, düzenle ve garaj kartına uzun basma aynı metni kullanır) */
+export function confirmDeleteVehicle(name: string): Promise<boolean> {
+  return confirm(
+    `${name} silinsin mi?`,
+    "Araç; masrafları, belgeleri ve bakım planlarıyla birlikte kalıcı olarak silinir. Aracı sattıysan silmek yerine Al-sat bölümünden 'Satıldı' işaretleyebilirsin; geçmişi saklanır.",
+    'Aracı sil',
+  );
+}

@@ -1,5 +1,5 @@
 // Masraf ekle: önce tutar, sonra kategori. Tarih varsayılan olarak bugün.
-import { router, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,21 +38,23 @@ function yesterdayISO(): string {
 }
 
 export default function NewExpense() {
-  const params = useLocalSearchParams<{ vehicleId?: string; kategori?: string; okut?: string }>();
+  const params = useLocalSearchParams<{ vehicleId?: string; kategori?: string; okut?: string; id?: string }>();
   const { user } = useAuth();
-  const { state, addExpense, updateVehicle } = useStore();
+  const { state, addExpense, updateExpense, updateVehicle } = useStore();
   const { vehicles } = state;
+  const editing = state.expenses.find((e) => e.id === params.id) ?? null; // düzenleme modu
+  const num = (n: number | null | undefined) => (n != null ? String(n).replace('.', ',') : '');
 
-  const initialCat = EXPENSE_CATEGORIES.find((c) => c === params.kategori) ?? null;
-  const [vehicleId, setVehicleId] = useState(params.vehicleId ?? vehicles[0]?.id ?? '');
+  const initialCat = editing?.category ?? EXPENSE_CATEGORIES.find((c) => c === params.kategori) ?? null;
+  const [vehicleId, setVehicleId] = useState(editing?.vehicleId ?? params.vehicleId ?? vehicles[0]?.id ?? '');
   const [category, setCategory] = useState<ExpenseCategory | null>(initialCat);
-  const [amount, setAmount] = useState('');
-  const [dateMode, setDateMode] = useState<'bugun' | 'dun' | 'diger'>('bugun');
-  const [otherDate, setOtherDate] = useState<string | null>(null);
-  const [odo, setOdo] = useState('');
-  const [note, setNote] = useState('');
-  const [liters, setLiters] = useState('');
-  const [more, setMore] = useState(false);
+  const [amount, setAmount] = useState(num(editing?.amount));
+  const [dateMode, setDateMode] = useState<'bugun' | 'dun' | 'diger'>(editing ? 'diger' : 'bugun');
+  const [otherDate, setOtherDate] = useState<string | null>(editing?.date ?? null);
+  const [odo, setOdo] = useState(editing?.odometer != null ? String(editing.odometer) : '');
+  const [note, setNote] = useState(editing?.note ?? '');
+  const [liters, setLiters] = useState(num(editing?.liters));
+  const [more, setMore] = useState(Boolean(editing && (editing.note || editing.odometer != null || editing.liters)));
   const [tried, setTried] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanned, setScanned] = useState<string | null>(null);
@@ -123,7 +125,9 @@ export default function NewExpense() {
     if (!valid || !category || !amountNum || !date) return;
     const odometer = parseIntSafe(odo);
     const lt = category === 'Yakıt' ? parseAmount(liters) : null;
-    addExpense({ vehicleId, category, amount: amountNum, date, odometer, note: note.trim(), liters: lt || null });
+    const data = { vehicleId, category, amount: amountNum, date, odometer, note: note.trim(), liters: lt || null };
+    if (editing) updateExpense(editing.id, data);
+    else addExpense(data);
     // Girilen km araçtakinden yüksekse aracın kilometresini de güncelle
     const v = vehicles.find((x) => x.id === vehicleId);
     if (v && odometer != null && (v.odometer == null || odometer > v.odometer)) updateVehicle(v.id, { odometer });
@@ -133,8 +137,9 @@ export default function NewExpense() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView edges={['bottom']} style={styles.root}>
+        <Stack.Screen options={{ title: editing ? 'Masrafı düzenle' : 'Masraf ekle' }} />
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          {!IS_DEMO ? (
+          {!IS_DEMO && !editing ? (
             <Pressable accessibilityRole="button" onPress={scan} disabled={scanning} style={[styles.scan, scanned && styles.scanDone]}>
               {scanning ? <ActivityIndicator color={colors.brass} /> : <Icon name={scanned ? 'check' : 'receipt'} color={colors.brass} size={22} />}
               <View style={{ flex: 1 }}>
@@ -153,7 +158,7 @@ export default function NewExpense() {
               keyboardType="decimal-pad"
               placeholder="0"
               placeholderTextColor="#B9C2BC"
-              autoFocus={params.okut !== '1'}
+              autoFocus={params.okut !== '1' && !editing}
               style={styles.amount}
               accessibilityLabel="Tutar"
             />

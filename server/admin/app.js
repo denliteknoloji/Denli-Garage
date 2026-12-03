@@ -174,6 +174,7 @@ async function loadStats() {
     kpi('Plus üye', st.plus, `%${conv} dönüşüm`),
     kpi('Bugün aktif', st.active1, `${st.active7} son 7 gün`),
     kpi('Bugün katılan', st.new1),
+    kpi('E-postası doğrulanan', st.verified, st.users ? `%${Math.round((st.verified / st.users) * 100)}` : null),
     kpi('Bildirim alabilen', st.reachable),
     kpi('Kayıtlı araç', st.vehicles),
     kpi('Girilen masraf', st.expenses),
@@ -249,6 +250,7 @@ async function openUser(id) {
     u.disabled ? h('span', { class: 'pill off' }, 'Askıda') : h('span', { class: 'pill ok' }, 'Aktif'),
     u.plus ? h('span', { class: 'pill plus' }, `Plus · ${fmtDate(u.plusUntil)}${u.plusSource === 'admin' ? ' (panel)' : ''}`) : h('span', { class: 'pill' }, 'Ücretsiz'),
     h('span', { class: 'pill' }, providerText(u.providers)),
+    u.email ? (u.emailVerified ? h('span', { class: 'pill ok' }, 'E-posta doğrulandı') : h('span', { class: 'pill off' }, 'E-posta doğrulanmadı')) : null,
     ...[...new Set(d.sessions.map((x) => x.platform).filter(Boolean))].map((p) => h('span', { class: 'pill' }, PLATFORM_LABEL[p] ?? p)),
   );
   const mk = (n, label) => h('div', {}, h('b', {}, n), h('span', {}, label));

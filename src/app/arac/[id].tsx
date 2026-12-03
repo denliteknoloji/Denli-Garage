@@ -8,7 +8,7 @@ import { Button, Row, Screen, T, tap } from '@/components/ui';
 import { vehicleName, VehicleHero } from '@/components/vehicle-hero';
 import { odometerUnit, TYPE_LABEL } from '@/lib/catalog';
 import { useAuth } from '@/lib/auth';
-import { confirm } from '@/lib/confirm';
+import { confirm, confirmDeleteVehicle } from '@/lib/confirm';
 import { formatTR, relativeDays, todayISO } from '@/lib/dates';
 import { IS_DEMO } from '@/lib/demo';
 import { formatNumber, formatTL } from '@/lib/format';
@@ -270,16 +270,19 @@ export default function VehicleDetail() {
         </View>
       </Section>
 
-      <Button
-        title="Aracı sil"
-        variant="danger"
+      <Pressable
+        accessibilityRole="button"
+        hitSlop={8}
         onPress={async () => {
-          if (await confirm('Araç silinsin mi?', 'Araç, masrafları ve belgeleri kalıcı olarak silinir.')) {
+          if (await confirmDeleteVehicle(vehicleName(v))) {
             removeVehicle(v.id);
             router.replace('/(tabs)');
           }
         }}
-      />
+        style={styles.deleteLink}>
+        <Icon name="trash" color={colors.muted} size={16} />
+        <Text style={styles.deleteText}>Aracı garajdan sil</Text>
+      </Pressable>
     </Screen>
   );
 }
@@ -299,6 +302,8 @@ const styles = StyleSheet.create({
   qaRow: { flexDirection: 'row', gap: space.sm },
   complete: { gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: '#FBF1D3' },
   total: { fontFamily: fonts.bold, fontSize: 17, color: colors.ink },
+  deleteLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: space.md },
+  deleteText: { fontFamily: fonts.medium, fontSize: 14, color: colors.muted, textDecorationLine: 'underline' },
   plan: {
     flexDirection: 'row',
     alignItems: 'center',

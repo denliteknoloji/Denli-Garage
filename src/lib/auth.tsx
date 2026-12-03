@@ -33,10 +33,16 @@ interface Auth {
   signInApple: () => Promise<void>;
   signInGoogle: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** Sunucudaki garaj verisinin sürümü (canlı bekleme döndükçe güncellenir; Sync farklıysa çeker) */
+  remoteVersion: number | null;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   updateName: (name: string) => Promise<void>;
   setCredentials: (body: { email?: string; password: string; currentPassword?: string }) => Promise<void>;
+  sendVerification: () => Promise<void>;
+  verifyEmail: (code: string) => Promise<void>;
+  forgotPassword: (email: string) => Promise<void>;
+  resetPassword: (email: string, code: string, password: string) => Promise<void>;
 }
 
 const AuthContext = createContext<Auth | null>(null);
@@ -46,6 +52,7 @@ export class Cancelled extends Error {}
 
 export function AuthProvider({ children, beforeSignOut }: { children: ReactNode; beforeSignOut?: () => Promise<void> }) {
   const [user, setUserState] = useState<User | null>(cachedUser);
+  const [remoteVersion, setRemoteVersion] = useState<number | null>(null);
 
   const setUser = useCallback((u: User | null) => {
     setUserState(u);
@@ -105,8 +112,11 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
     const poll = async () => {
       while (!stop && active && getToken()) {
         try {
-          const { user: u } = await request<{ user: User }>('/me/wait');
-          if (!stop) setUser(u);
+          const r = await request<{ user: User; dataVersion: number }>('/me/wait');
+          if (!stop) {
+            setUser(r.user);
+            setRemoteVersion(r.dataVersion);
+          }
         } catch (e) {
           if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return clearSession();
           await new Promise((r) => setTimeout(r, 5000)); // ağ hatası: biraz bekle, tekrar dene
@@ -196,9 +206,47 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
     [setUser],
   );
 
+  const sendVerification = useCallback(async () => {
+    await request('/me/verify-email/send', { method: 'POST' });
+  }, []);
+
+  const verifyEmail = useCallback(
+    async (code: string) => {
+      const { user: u } = await request<{ user: User }>('/me/verify-email', { method: 'POST', body: { code } });
+      setUser(u);
+    },
+    [setUser],
+  );
+
+  const forgotPassword = useCallback(async (email: string) => {
+    await request('/auth/forgot', { method: 'POST', body: { email } });
+  }, []);
+
+  const resetPassword = useCallback(
+    async (email: string, code: string, password: string) => {
+      finish(await request<AuthResult>('/auth/reset', { method: 'POST', body: { email, code, password } }));
+    },
+    [finish],
+  );
+
   const value = useMemo<Auth>(
-    () => ({ user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials }),
-    [user, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials],
+    () => ({
+      user,
+      remoteVersion,
+      signInEmail,
+      signInApple,
+      signInGoogle,
+      refresh,
+      signOut,
+      deleteAccount,
+      updateName,
+      setCredentials,
+      sendVerification,
+      verifyEmail,
+      forgotPassword,
+      resetPassword,
+    }),
+    [user, remoteVersion, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials, sendVerification, verifyEmail, forgotPassword, resetPassword],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

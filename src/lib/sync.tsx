@@ -24,7 +24,7 @@ function loadMeta(): Meta {
 const hasContent = (s: AppState) => s.vehicles.length + s.expenses.length + s.docs.length > 0;
 
 export function Sync() {
-  const { user } = useAuth();
+  const { user, remoteVersion } = useAuth();
   const { state, replaceState, wipe } = useStore();
   const meta = useRef<Meta>(loadMeta());
   const latest = useRef(state);
@@ -144,6 +144,12 @@ export function Sync() {
     timer.current = setTimeout(push, 1500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
+
+  // Başka cihaz veri yazdı (canlı bekleme yeni sürüm getirdi): çek
+  useEffect(() => {
+    if (IS_DEMO || !user || remoteVersion == null) return;
+    if (remoteVersion !== meta.current.version && !busy.current) pull(false);
+  }, [remoteVersion, user, pull]);
 
   // Uygulama öne gelince
   useEffect(() => {

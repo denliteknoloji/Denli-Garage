@@ -65,6 +65,7 @@ interface Store {
   updateVehicle: (id: string, patch: Partial<NewVehicle>) => void;
   removeVehicle: (id: string) => void;
   addExpense: (e: NewExpense) => void;
+  updateExpense: (id: string, patch: Partial<NewExpense>) => void;
   removeExpense: (id: string) => void;
   addDoc: (d: NewDoc) => void;
   removeDoc: (id: string) => void;
@@ -122,6 +123,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, expenses: [{ ...e, id: uid() }, ...s.expenses] }));
   }, []);
 
+  const updateExpense = useCallback((id: string, patch: Partial<NewExpense>) => {
+    setState((s) => ({ ...s, expenses: s.expenses.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
+  }, []);
+
   const removeExpense = useCallback((id: string) => {
     setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }));
   }, []);
@@ -171,6 +176,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateVehicle,
       removeVehicle,
       addExpense,
+      updateExpense,
       removeExpense,
       addDoc,
       removeDoc,
@@ -183,7 +189,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       replaceState,
       wipe,
     }),
-    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, removeExpense, addDoc, removeDoc, addPlan, updatePlan, removePlan, resetAll, loadSample, clearDemo, replaceState, wipe],
+    [state, finishOnboarding, addVehicle, updateVehicle, removeVehicle, addExpense, updateExpense, removeExpense, addDoc, removeDoc, addPlan, updatePlan, removePlan, resetAll, loadSample, clearDemo, replaceState, wipe],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

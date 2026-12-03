@@ -1,23 +1,24 @@
 // Aracı düzenle: tüm bilgiler ve tarihler tek ekranda.
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, Text, View } from 'react-native';
 
 import { DateField } from '@/components/date-field';
 import { Plate } from '@/components/plate';
 import { Button, Chips, Field, Screen, T } from '@/components/ui';
 import { odometerUnit } from '@/lib/catalog';
 import { formatPlate, isValidPlate, parseIntSafe } from '@/lib/format';
+import { confirmDeleteVehicle } from '@/lib/confirm';
 import { useStore } from '@/lib/store';
 import type { Fuel, Gear } from '@/lib/types';
-import { colors, space } from '@/theme';
+import { colors, fonts, space } from '@/theme';
 
 const FUELS: readonly Fuel[] = ['Benzin', 'Dizel', 'LPG', 'Hibrit', 'Elektrik'];
 const GEARS: readonly Gear[] = ['Manuel', 'Otomatik'];
 
 export default function EditVehicle() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, updateVehicle } = useStore();
+  const { state, updateVehicle, removeVehicle } = useStore();
   const v = state.vehicles.find((x) => x.id === id);
 
   const [brand, setBrand] = useState(v?.brand ?? '');
@@ -117,6 +118,19 @@ export default function EditVehicle() {
           </T>
         ) : null}
         <Button title="Kaydet" onPress={save} />
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={async () => {
+            if (await confirmDeleteVehicle(`${v.brand} ${v.model}`.trim())) {
+              removeVehicle(v.id);
+              router.dismissAll();
+              router.replace('/(tabs)');
+            }
+          }}
+          style={{ alignSelf: 'center', paddingVertical: space.sm }}>
+          <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.danger }}>Aracı sil</Text>
+        </Pressable>
       </Screen>
     </KeyboardAvoidingView>
   );

@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { useAuth } from '@/lib/auth';
-import { FREE_VEHICLE_LIMIT } from '@/lib/types';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { confirmDeleteVehicle } from '@/lib/confirm';
+import { FREE_VEHICLE_LIMIT, type Vehicle } from '@/lib/types';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Announcements } from '@/components/announcements';
 import { Icon, type IconName } from '@/components/icons';
+import { SeasonCard } from '@/components/season-card';
 import { urgencyColor } from '@/components/reminder-row';
 import { Button, T, tap } from '@/components/ui';
 import { VehicleArt } from '@/components/vehicle-art';
@@ -34,7 +36,7 @@ function QuickAction({ icon, label, onPress }: { icon: IconName; label: string; 
 }
 
 export default function Garage() {
-  const { state } = useStore();
+  const { state, removeVehicle } = useStore();
   const { vehicles, expenses } = state;
   const { width } = useWindowDimensions();
   const cardW = Math.min(width, 640) - space.lg * 2;
@@ -66,6 +68,24 @@ export default function Garage() {
   }
 
   const current = vehicles.find((v) => v.id === selectedId) ?? vehicles[0];
+
+  // Araç çipine uzun bas: aç / düzenle / sil
+  const vehicleMenu = (v: Vehicle) => {
+    tap();
+    const del = async () => {
+      if (await confirmDeleteVehicle(vehicleName(v))) {
+        removeVehicle(v.id);
+        setSelectedId(null);
+      }
+    };
+    if (Platform.OS === 'web') return void del();
+    Alert.alert(vehicleName(v), v.plate || undefined, [
+      { text: 'Aracı aç', onPress: () => router.push({ pathname: '/arac/[id]', params: { id: v.id } }) },
+      { text: 'Düzenle', onPress: () => router.push({ pathname: '/arac/duzenle', params: { id: v.id } }) },
+      { text: 'Aracı sil', style: 'destructive', onPress: del },
+      { text: 'Vazgeç', style: 'cancel' },
+    ]);
+  };
   const reminders = remindersFor(current, state.plans);
   const next = reminders[0];
   const rest = reminders.slice(1);
@@ -108,6 +128,8 @@ export default function Garage() {
                   tap();
                   setSelectedId(v.id);
                 }}
+                onLongPress={() => vehicleMenu(v)}
+                delayLongPress={350}
                 style={[styles.pick, on && styles.pickOn]}>
                 <VehicleArt type={v.type} width={34} body={on ? colors.cream : colors.green} glass={on ? colors.green3 : '#CFE0D6'} tire={on ? colors.night : colors.ink} />
                 <View>
@@ -140,6 +162,8 @@ export default function Garage() {
           <QuickAction icon="wrench" label="Bakım" onPress={() => router.push({ pathname: '/masraf/yeni', params: { kategori: 'Bakım', vehicleId: current.id } })} />
           <QuickAction icon="doc" label="Belge" onPress={() => router.push('/belge/yeni')} />
         </View>
+
+        <SeasonCard vehicle={current} />
 
         {kmDue.map(({ p, st }) => (
           <Pressable

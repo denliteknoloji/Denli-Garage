@@ -45,6 +45,7 @@ export default function SignIn() {
     try {
       await fn();
       router.replace('/(tabs)');
+      if (kind === 'email' && mode === 'register') router.push('/dogrula'); // yeni hesap: kodu hemen gir
     } catch (e: any) {
       if (!(e instanceof Cancelled)) setError(e?.message ?? 'Giriş yapılamadı.');
     } finally {
@@ -135,9 +136,17 @@ export default function SignIn() {
             returnKeyType="go"
           />
 
-          {error ? (
-            <T color={colors.danger}>{error}</T>
+          {mode === 'login' ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => router.push({ pathname: '/sifre', params: { email: email.trim() } })}
+              style={{ alignSelf: 'flex-end' }}>
+              <Text style={styles.forgot}>Şifremi unuttum</Text>
+            </Pressable>
           ) : null}
+
+          {error ? <T color={colors.danger}>{error}</T> : null}
 
           <Button
             title={busy === 'email' ? 'Bekle…' : mode === 'register' ? 'Hesap oluştur' : 'Giriş yap'}
@@ -164,6 +173,10 @@ export default function SignIn() {
             kabul etmiş olursun. Verilerin{' '}
             <Text style={styles.link} onPress={() => open('kvkk.html')}>
               KVKK aydınlatma metnine
+            </Text>{' '}
+            ve{' '}
+            <Text style={styles.link} onPress={() => open('gizlilik.html')}>
+              Gizlilik politikasına
             </Text>{' '}
             göre işlenir.
           </T>
@@ -193,5 +206,6 @@ const styles = StyleSheet.create({
   divider: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginVertical: space.xs },
   line: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.line },
   switch: { fontFamily: fonts.semibold, color: colors.green, fontSize: 15 },
+  forgot: { fontFamily: fonts.semibold, color: colors.green, fontSize: 14 },
   link: { color: colors.green, fontFamily: fonts.semibold, textDecorationLine: 'underline' },
 });

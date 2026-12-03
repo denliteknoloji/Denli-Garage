@@ -129,6 +129,17 @@ export default function Profile() {
         </Pressable>
       ) : null}
 
+      {!IS_DEMO && user?.email && user.providers.password && !user.emailVerified ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/dogrula')} style={styles.verify}>
+          <Icon name="mail" color={colors.warn} size={20} />
+          <View style={{ flex: 1 }}>
+            <T variant="h3">E-postanı doğrula</T>
+            <T variant="small">Şifreni unutursan hesabını geri alabilmen için gerekli.</T>
+          </View>
+          <Icon name="chevron" color={colors.muted} size={18} />
+        </Pressable>
+      ) : null}
+
       <Pressable accessibilityRole="button" accessibilityLabel="İstatistikleri aç" onPress={() => router.push('/istatistik')} style={styles.stats}>
         <Stat value={String(state.vehicles.length)} label="araç" />
         <View style={styles.statDiv} />
@@ -224,6 +235,7 @@ export default function Profile() {
         <Row icon="shield" title="Gizlilik politikası" onPress={() => open('gizlilik.html')} />
         <Row icon="doc" title="KVKK aydınlatma metni" onPress={() => open('kvkk.html')} />
         <Row icon="doc" title="Kullanım koşulları" onPress={() => open('kosullar.html')} />
+        <Row icon="doc" title="Abonelik ve iade koşulları" onPress={() => open('abonelik.html')} />
         <Row icon="home" title="garage.getdenli.com" onPress={() => open('')} />
       </Card>
 
@@ -311,6 +323,16 @@ const styles = StyleSheet.create({
     backgroundColor: colors.night,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  verify: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    padding: space.lg,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.warn,
+    backgroundColor: '#FBF1D3',
   },
   stats: {
     flexDirection: 'row',

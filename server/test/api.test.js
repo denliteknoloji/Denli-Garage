@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+process.env.NODE_ENV = 'test';
 process.env.ADMIN_HOST = 'admin.test';
 process.env.ADMIN_EMAIL = 'admin@test.dev';
 process.env.REVENUECAT_WEBHOOK_SECRET = 'rc-secret';
@@ -72,6 +73,37 @@ test('kayıt, giriş ve oturum', async () => {
   assert.equal((await req('/api/me', { token: 'uydurma' })).status, 401);
   r = await req('/api/me', { token });
   assert.equal(r.json.user.email, 'ali@test.dev');
+  assert.equal(r.json.user.emailVerified, false);
+});
+
+test('e-posta doğrulama ve şifre sıfırlama', async () => {
+  const { outbox } = await import('../src/mail.js');
+  const lastCode = () => outbox.at(-1).text.match(/\d{6}/)[0];
+  assert.equal(outbox.at(-1).to, 'ali@test.dev', 'kayıtta kod gönderilir');
+  let r = await req('/api/me/verify-email', { method: 'POST', token, body: { code: '000000' } });
+  assert.equal(r.status, 400);
+  r = await req('/api/me/verify-email/send', { method: 'POST', token });
+  assert.equal(r.status, 200);
+  r = await req('/api/me/verify-email', { method: 'POST', token, body: { code: lastCode() } });
+  assert.equal(r.json.user.emailVerified, true);
+
+  const n = outbox.length;
+  r = await req('/api/auth/forgot', { method: 'POST', body: { email: 'yok@test.dev' } });
+  assert.equal(r.status, 200, 'olmayan hesap da aynı yanıtı alır');
+  assert.equal(outbox.length, n);
+  await req('/api/auth/forgot', { method: 'POST', body: { email: 'ali@test.dev' } });
+  const code = lastCode();
+  r = await req('/api/auth/reset', { method: 'POST', body: { email: 'ali@test.dev', code: '123', password: 'yenisifre123' } });
+  assert.equal(r.status, 400);
+  r = await req('/api/auth/reset', { method: 'POST', body: { email: 'ali@test.dev', code, password: 'yenisifre123' } });
+  assert.equal(r.status, 200);
+  assert.equal((await req('/api/me', { token })).status, 401, 'sıfırlamada eski oturumlar kapanır');
+  r = await req('/api/auth/reset', { method: 'POST', body: { email: 'ali@test.dev', code, password: 'baska12345' } });
+  assert.equal(r.status, 400, 'kod ikinci kez kullanılamaz');
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'ali@test.dev', password: 'yenisifre123' } });
+  token = r.json.token;
+  // Sonraki testler eski şifreyi kullanıyor: geri al
+  await req('/api/me/credentials', { method: 'POST', token, body: { password: 'sifre12345', currentPassword: 'yenisifre123' } });
 });
 
 test('veri senkronu, çakışma ve araç sınırı', async () => {
@@ -84,8 +116,11 @@ test('veri senkronu, çakışma ve araç sınırı', async () => {
   r = await req('/api/data', { method: 'PUT', token, body: { data, baseVersion: 0 } });
   assert.equal(r.status, 409, 'eski sürümden yazma çakışma verir');
   assert.equal(r.json.version, 1);
+  const waiter = req('/api/me/wait', { token }); // ikinci cihaz bekliyor
+  await new Promise((res) => setTimeout(res, 50));
   r = await req('/api/data', { method: 'PUT', token, body: { data: { ...data, expenses: [{ id: 'e1' }] }, baseVersion: 1 } });
   assert.equal(r.json.version, 2);
+  assert.equal((await waiter).json.dataVersion, 2, 'bekleyen cihaz yeni veri sürümünü anında alır');
   r = await req('/api/data', { method: 'PUT', token, body: { data: { ...data, vehicles: [car('a'), car('b')] }, baseVersion: 2 } });
   assert.equal(r.status, 402, 'ücretsiz planda 2. araç reddedilir');
   r = await req('/api/data', { method: 'PUT', token, body: { data: [], baseVersion: 2 } });

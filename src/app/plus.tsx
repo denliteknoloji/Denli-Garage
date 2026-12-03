@@ -161,6 +161,10 @@ export default function Plus() {
         <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/gizlilik.html`).catch(() => {})}>
           Gizlilik
         </Text>
+        {' · '}
+        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/abonelik.html`).catch(() => {})}>
+          Abonelik ve iade koşulları
+        </Text>
       </T>
     </Screen>
   );

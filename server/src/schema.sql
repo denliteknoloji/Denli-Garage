@@ -86,3 +86,16 @@ CREATE TABLE IF NOT EXISTS admin_log (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS admin_log_created_idx ON admin_log(created_at DESC);
+
+-- E-posta doğrulama
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT false;
+-- Sosyal girişle gelen e-postalar sağlayıcı tarafından doğrulanmıştır
+UPDATE users SET email_verified = true WHERE NOT email_verified AND password_hash IS NULL AND email IS NOT NULL;
+CREATE TABLE IF NOT EXISTS email_codes (
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose    text NOT NULL,            -- verify | reset
+  code_hash  bytea NOT NULL,
+  attempts   integer NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (user_id, purpose)
+);
