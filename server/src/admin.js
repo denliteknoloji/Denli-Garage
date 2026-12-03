@@ -1,12 +1,15 @@
 // Admin panelin API'si: giriş, istatistik, kullanıcı yönetimi, bildirim gönderme.
 import { timingSafeEqual } from 'node:crypto';
+import { readdir, stat, statfs } from 'node:fs/promises';
+import os from 'node:os';
 import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 import { userJson } from './api.js';
 import { q } from './db.js';
 import { notifyUser } from './events.js';
-import { removeUserFiles } from './files.js';
+import { FILES_DIR, removeUserFiles } from './files.js';
+import { emailLayout, sendMail, smtpStatus, textToHtml } from './mail.js';
 import { sendPush, tokensFor } from './push.js';
 import { clientIp, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
 
@@ -33,7 +36,11 @@ admin.post('/login', async (c) => {
   const gotEmail = Buffer.from(String(email ?? '').trim().toLowerCase());
   const emailOk = wantEmail.length > 0 && wantEmail.length === gotEmail.length && timingSafeEqual(wantEmail, gotEmail);
   const passOk = await verifyPassword(String(password ?? ''), process.env.ADMIN_PASSWORD_HASH);
-  if (!emailOk || !passOk) return fail(c, 401, 'E-posta ya da şifre yanlış.');
+  if (!emailOk || !passOk) {
+    await log('login-fail', `Hatalı admin girişi · ${clientIp(c)}`);
+    return fail(c, 401, 'E-posta ya da şifre yanlış.');
+  }
+  await log('login', `Admin girişi · ${clientIp(c)}`);
   const token = newToken();
   await q(`INSERT INTO admin_sessions (token_hash, expires_at) VALUES ($1, now() + interval '${SESSION_HOURS} hours')`, [
     tokenHash(token),
@@ -274,6 +281,162 @@ guarded.post('/notify', async (c) => {
   await q('INSERT INTO notifications (title, body, target, sent, failed) VALUES ($1, $2, $3, $4, $5)', [t, b, tgt, sent, failed]);
   await log('notify', `${t} → ${tgt} (${sent}/${tokens.length})`, tgt.startsWith('user:') ? tgt.slice(5) : null);
   return c.json({ devices: tokens.length, sent, failed });
+});
+
+// ---- E-posta: test, tek/çok üye, toplu ----
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function brandedMail(subject, body) {
+  return { text: `${body}\n\nDenli Garage · garage.getdenli.com`, html: emailLayout({ preheader: body.slice(0, 90), title: subject, body: textToHtml(body) }) };
+}
+
+guarded.post('/mail/test', async (c) => {
+  const { to } = await c.req.json().catch(() => ({}));
+  const addr = String(to ?? '').trim();
+  if (!EMAIL_RE.test(addr)) return fail(c, 400, 'Geçerli bir e-posta yaz.');
+  const st = await smtpStatus();
+  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  const m = brandedMail('Test e-postası', `Bu bir test e-postasıdır. Denli Garage e-posta gönderimi çalışıyor.\n\nGönderim zamanı: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}`);
+  try {
+    await sendMail(addr, 'Denli Garage test e-postası', m.text, m.html);
+  } catch (e) {
+    return fail(c, 502, `Gönderilemedi: ${String(e.message).slice(0, 200)}`);
+  }
+  await q(`INSERT INTO emails (subject, body, target, total, sent, status) VALUES ('Test e-postası', '', $1, 1, 1, 'done')`, [`test:${addr}`]);
+  await log('mail', `Test e-postası → ${addr}`);
+  return c.json({ ok: true });
+});
+
+const MAIL_WHERE = {
+  all: 'true',
+  plus: 'u.plus_until > now()',
+  free: '(u.plus_until IS NULL OR u.plus_until <= now())',
+  verified: 'u.email_verified',
+};
+
+async function mailRecipients(target, userIds) {
+  if (target === 'users') {
+    const ids = (Array.isArray(userIds) ? userIds : []).filter((x) => UUID_RE.test(String(x))).slice(0, 500);
+    if (!ids.length) return [];
+    const { rows } = await q('SELECT id, email, name FROM users u WHERE u.id = ANY($1::uuid[]) AND u.email IS NOT NULL AND NOT u.disabled', [ids]);
+    return rows;
+  }
+  const where = MAIL_WHERE[target];
+  if (!where) return null;
+  const { rows } = await q(`SELECT id, email, name FROM users u WHERE u.email IS NOT NULL AND NOT u.disabled AND ${where}`);
+  return rows;
+}
+
+guarded.get('/mail/count', async (c) => {
+  const ids = (c.req.query('ids') ?? '').split(',').filter(Boolean);
+  const list = await mailRecipients(c.req.query('target'), ids);
+  return c.json({ recipients: list ? list.length : 0 });
+});
+
+guarded.post('/mail', async (c) => {
+  const { subject, body, target, userIds } = await c.req.json().catch(() => ({}));
+  const sub = String(subject ?? '').trim();
+  const txt = String(body ?? '').trim();
+  if (!sub || sub.length > 120) return fail(c, 400, 'Konu 1-120 karakter olmalı.');
+  if (!txt || txt.length > 5000) return fail(c, 400, 'Mesaj 1-5000 karakter olmalı.');
+  const st = await smtpStatus();
+  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  const list = await mailRecipients(target, userIds);
+  if (list === null) return fail(c, 400, 'Hedef seç.');
+  if (!list.length) return fail(c, 400, 'Bu hedefte e-postası olan üye yok.');
+  const tgt = target === 'users' ? `users:${list.length}` : target;
+  const { rows } = await q('INSERT INTO emails (subject, body, target, total) VALUES ($1, $2, $3, $4) RETURNING id', [sub, txt, tgt, list.length]);
+  const id = rows[0].id;
+  await log('mail', `${sub} → ${tgt} (${list.length} kişi)`, list.length === 1 ? list[0].id : null);
+  // Arka planda sırayla gönder (SMTP sağlayıcısının hız sınırına takılmamak için yavaş).
+  (async () => {
+    let sent = 0;
+    let failed = 0;
+    for (const r of list) {
+      const hello = r.name ? `Merhaba ${r.name},\n\n` : 'Merhaba,\n\n';
+      const m = brandedMail(sub, hello + txt);
+      try {
+        await sendMail(r.email, sub, m.text, m.html);
+        sent++;
+      } catch (e) {
+        failed++;
+        console.error('toplu mail', r.email, e.message);
+      }
+      if ((sent + failed) % 10 === 0) await q('UPDATE emails SET sent = $2, failed = $3 WHERE id = $1', [id, sent, failed]).catch(() => {});
+      await new Promise((res) => setTimeout(res, process.env.NODE_ENV === 'test' ? 0 : 400));
+    }
+    await q(`UPDATE emails SET sent = $2, failed = $3, status = 'done' WHERE id = $1`, [id, sent, failed]).catch(() => {});
+  })();
+  return c.json({ id, total: list.length });
+});
+
+guarded.get('/mails', async (c) => {
+  const { rows } = await q('SELECT id, subject, target, total, sent, failed, status, created_at FROM emails ORDER BY created_at DESC LIMIT 50');
+  return c.json({ mails: rows });
+});
+
+// ---- Sistem: sağlık, yedekler, güvenlik ----
+const BACKUP_DIR = process.env.BACKUP_DIR ?? '/backups';
+let smtpCache = { at: 0, value: null };
+
+guarded.get('/system', async (c) => {
+  const t0 = Date.now();
+  await q('SELECT 1');
+  const dbMs = Date.now() - t0;
+  const db = await q(`SELECT pg_database_size(current_database())::bigint AS size,
+      (SELECT count(*) FROM sessions)::int AS sessions,
+      (SELECT count(*) FROM sessions WHERE last_used_at > now() - interval '1 day')::int AS sessions_active,
+      (SELECT COALESCE(sum(size), 0) FROM files)::bigint AS files_bytes,
+      (SELECT count(*) FROM files)::int AS files,
+      (SELECT count(*) FROM admin_sessions WHERE expires_at > now())::int AS admin_sessions,
+      (SELECT count(*) FROM admin_log WHERE action = 'login-fail' AND created_at > now() - interval '1 day')::int AS admin_fails,
+      (SELECT count(*) FROM users WHERE disabled)::int AS disabled,
+      (SELECT count(*) FROM email_codes WHERE attempts >= 5 AND expires_at > now())::int AS locked_codes`);
+  let disk = null;
+  try {
+    const f = await statfs(FILES_DIR);
+    disk = { total: f.blocks * f.bsize, free: f.bavail * f.bsize };
+  } catch {}
+  let backups = null;
+  try {
+    const names = await readdir(BACKUP_DIR);
+    const items = await Promise.all(
+      names.map(async (name) => {
+        const st = await stat(`${BACKUP_DIR}/${name}`);
+        return st.isFile() ? { name, size: st.size, at: st.mtime } : null;
+      }),
+    );
+    backups = items.filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 30);
+  } catch {}
+  if (Date.now() - smtpCache.at > 60_000) smtpCache = { at: Date.now(), value: await smtpStatus() };
+  const logins = await q(`SELECT action, detail, created_at FROM admin_log WHERE action IN ('login', 'login-fail') ORDER BY created_at DESC LIMIT 15`);
+  const mem = process.memoryUsage();
+  return c.json({
+    now: new Date(),
+    uptime: process.uptime(),
+    node: process.version,
+    memory: { rss: mem.rss, heap: mem.heapUsed, osFree: os.freemem(), osTotal: os.totalmem() },
+    load: os.loadavg(),
+    dbMs,
+    db: db.rows[0],
+    disk,
+    backups,
+    smtp: smtpCache.value,
+    security: {
+      googleLogin: Boolean(process.env.GOOGLE_CLIENT_IDS),
+      appleLogin: Boolean(process.env.APPLE_AUDIENCES),
+      revenuecat: Boolean(process.env.REVENUECAT_WEBHOOK_SECRET),
+      expoToken: Boolean(process.env.EXPO_ACCESS_TOKEN),
+    },
+    logins: logins.rows,
+  });
+});
+
+// Tüm admin oturumlarını kapat (şüpheli giriş görürsen)
+guarded.post('/sessions/revoke-all', async (c) => {
+  await q('DELETE FROM admin_sessions');
+  await log('logout', 'Tüm admin oturumları kapatıldı');
+  return c.json({ ok: true });
 });
 
 // ---- Uygulama içi duyurular ----

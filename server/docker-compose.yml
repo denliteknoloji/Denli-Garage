@@ -29,6 +29,8 @@ services:
       ADMIN_HOST: admin.getdenli.com
     volumes:
       - garage-files:/data/files
+      # Gece yedekleri (cron, sunucuda) — admin panelde salt okunur listelenir
+      - /srv/backups:/backups:ro
     networks: [internal, coolify]
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
     labels:

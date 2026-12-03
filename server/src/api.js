@@ -94,10 +94,11 @@ async function socialLogin(c, column, identity, name) {
       }
     }
     if (!user) {
-      ({ rows } = await q(`INSERT INTO users (${column}, email, name, email_verified) VALUES ($1, $2, $3, $2::text IS NOT NULL) RETURNING *`, [
+      ({ rows } = await q(`INSERT INTO users (${column}, email, name, email_verified) VALUES ($1, $2, $3, $4) RETURNING *`, [
         identity.sub,
         identity.email,
         name,
+        Boolean(identity.email),
       ]));
       user = rows[0];
     }

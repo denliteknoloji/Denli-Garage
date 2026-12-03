@@ -16,7 +16,21 @@ const { migrate, pool } = await import('../src/db.js');
 
 const realFetch = globalThis.fetch;
 let pushCalls = [];
+// Google girişi testi: sahte anahtarla imzalanmış token, JWKS isteği buradan cevaplanır.
+process.env.GOOGLE_CLIENT_IDS = 'web-client.apps.googleusercontent.com';
+const jose = await import('jose');
+const gKeys = await jose.generateKeyPair('RS256');
+const gJwk = { ...(await jose.exportJWK(gKeys.publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
+const googleToken = (claims) =>
+  new jose.SignJWT(claims)
+    .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+    .setIssuer('https://accounts.google.com')
+    .setAudience('web-client.apps.googleusercontent.com')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(gKeys.privateKey);
 globalThis.fetch = async (url, init) => {
+  if (String(url).includes('googleapis.com/oauth2/v3/certs')) return new Response(JSON.stringify({ keys: [gJwk] }), { headers: { 'content-type': 'application/json' } });
   if (String(url).includes('exp.host')) {
     const msgs = JSON.parse(init.body);
     pushCalls.push(msgs);
@@ -74,6 +88,21 @@ test('kayıt, giriş ve oturum', async () => {
   r = await req('/api/me', { token });
   assert.equal(r.json.user.email, 'ali@test.dev');
   assert.equal(r.json.user.emailVerified, false);
+});
+
+test('Google ile giriş: yeni hesap, tekrar giriş, şifreli hesapla çakışma', async () => {
+  let r = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: await googleToken({ sub: 'g-1', email: 'veli@gmail.com', email_verified: true, name: 'Veli' }) } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.user.emailVerified, true);
+  assert.equal(r.json.user.providers.google, true);
+  const id = r.json.user.id;
+  r = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: await googleToken({ sub: 'g-1', email: 'veli@gmail.com', email_verified: true }) } });
+  assert.equal(r.json.user.id, id, 'aynı Google hesabı aynı kullanıcı');
+  r = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: await googleToken({ sub: 'g-2', email: 'ali@test.dev', email_verified: true }) } });
+  assert.equal(r.status, 409, 'şifreli hesabın e-postasıyla otomatik bağlanmaz');
+  r = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: 'bozuk' } });
+  assert.equal(r.status, 401);
+  await pool.query('DELETE FROM users WHERE id = $1', [id]); // sonraki testlerin sayıları değişmesin
 });
 
 test('e-posta doğrulama ve şifre sıfırlama', async () => {
@@ -224,6 +253,28 @@ test('admin işlemleri', async () => {
   assert.equal((await req('/api/announcements', { token })).json.announcements.length, 0, 'kaldırılan duyuru görünmez');
   r = await req('/admin-api/log', C);
   assert.ok(r.json.log.some((l) => l.action === 'plus'));
+  assert.ok(r.json.log.some((l) => l.action === 'login-fail'), 'hatalı admin girişi kaydedilir');
+
+  // E-posta: test, tek üye, hedef sayısı; sistem durumu
+  const { outbox } = await import('../src/mail.js');
+  r = await req('/admin-api/mail/test', { ...C, method: 'POST', body: { to: 'bozuk' } });
+  assert.equal(r.status, 400);
+  r = await req('/admin-api/mail/test', { ...C, method: 'POST', body: { to: 'deneme@test.dev' } });
+  assert.equal(r.status, 200);
+  assert.match(outbox.at(-1).subject, /test/);
+  r = await req(`/admin-api/mail/count?target=users&ids=${userId}`, C);
+  assert.equal(r.json.recipients, 1);
+  r = await req('/admin-api/mail', { ...C, method: 'POST', body: { target: 'users', userIds: [userId], subject: 'Merhaba', body: 'İlk satır\n\n<b>kalın değil</b>' } });
+  assert.equal(r.json.total, 1);
+  await new Promise((res) => setTimeout(res, 100));
+  assert.equal(outbox.at(-1).to, 'ali@test.dev');
+  r = await req('/admin-api/mails', C);
+  assert.equal(r.json.mails[0].status, 'done');
+  assert.equal(r.json.mails[0].sent, 1);
+  r = await req('/admin-api/system', C);
+  assert.equal(typeof r.json.dbMs, 'number');
+  assert.equal(r.json.smtp.ok, true);
+  assert.ok(r.json.logins.length >= 1);
 
   r = await req(`/admin-api/users/${userId}/disable`, { ...C, method: 'POST', body: { disabled: true } });
   assert.equal((await req('/api/me', { token })).status, 401, 'askıya alınca oturum kapanır');

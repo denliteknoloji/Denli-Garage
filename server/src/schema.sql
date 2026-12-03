@@ -99,3 +99,16 @@ CREATE TABLE IF NOT EXISTS email_codes (
   expires_at timestamptz NOT NULL,
   PRIMARY KEY (user_id, purpose)
 );
+
+-- Admin panelden gönderilen e-postalar
+CREATE TABLE IF NOT EXISTS emails (
+  id         bigserial PRIMARY KEY,
+  subject    text NOT NULL,
+  body       text NOT NULL,
+  target     text NOT NULL,           -- all | plus | free | verified | users:<n> | test:<adres>
+  total      integer NOT NULL DEFAULT 0,
+  sent       integer NOT NULL DEFAULT 0,
+  failed     integer NOT NULL DEFAULT 0,
+  status     text NOT NULL DEFAULT 'sending',   -- sending | done
+  created_at timestamptz NOT NULL DEFAULT now()
+);
