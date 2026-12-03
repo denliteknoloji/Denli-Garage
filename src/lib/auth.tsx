@@ -40,12 +40,52 @@ interface Auth {
   updateName: (name: string) => Promise<void>;
   setCredentials: (body: { email?: string; password: string; currentPassword?: string }) => Promise<void>;
   sendVerification: () => Promise<void>;
+  /** Giriş yapmış hesaba Google/Apple bağlar ya da bağlantıyı kaldırır */
+  linkProvider: (kind: 'google' | 'apple') => Promise<void>;
+  unlinkProvider: (kind: 'google' | 'apple') => Promise<void>;
+  setMarketing: (on: boolean) => Promise<void>;
   verifyEmail: (code: string) => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   resetPassword: (email: string, code: string, password: string) => Promise<void>;
 }
 
 const AuthContext = createContext<Auth | null>(null);
+
+/** Apple oturum penceresi: kimlik token'ı ve (yalnız ilk seferde gelen) ad */
+async function appleCredential(): Promise<{ identityToken: string; fullName: string }> {
+  let cred: AppleAuthentication.AppleAuthenticationCredential;
+  try {
+    cred = await AppleAuthentication.signInAsync({
+      requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
+    });
+  } catch (e: any) {
+    if (e?.code === 'ERR_REQUEST_CANCELED') throw new Cancelled();
+    throw new Error('Apple ile giriş açılamadı.');
+  }
+  if (!cred.identityToken) throw new Error('Apple ile giriş tamamlanamadı.');
+  return { identityToken: cred.identityToken, fullName: [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ') };
+}
+
+/** Google oturum penceresi: kimlik token'ı */
+async function googleIdToken(): Promise<string> {
+  // Yerel modül Expo Go'da yok; yalnızca gerçek uygulama derlemesinde yüklenir.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { GoogleSignin, statusCodes } = require('@react-native-google-signin/google-signin');
+  GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID, iosClientId: GOOGLE_IOS_CLIENT_ID });
+  let idToken: string | null = null;
+  try {
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+    await GoogleSignin.signOut().catch(() => {}); // her seferinde hesap seçtir (bağlarken yanlış hesap olmasın)
+    const res = await GoogleSignin.signIn();
+    if (res.type === 'cancelled') throw new Cancelled();
+    idToken = res.data?.idToken ?? null;
+  } catch (e) {
+    if (e instanceof Cancelled || (e as any)?.code === statusCodes.SIGN_IN_CANCELLED) throw new Cancelled();
+    throw new Error('Google ile giriş açılamadı.');
+  }
+  if (!idToken) throw new Error('Google ile giriş tamamlanamadı.');
+  return idToken;
+}
 
 /** Kullanıcı girişten vazgeçti: hata gösterilmez. */
 export class Cancelled extends Error {}
@@ -146,38 +186,38 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
   );
 
   const signInApple = useCallback(async () => {
-    let cred: AppleAuthentication.AppleAuthenticationCredential;
-    try {
-      cred = await AppleAuthentication.signInAsync({
-        requestedScopes: [AppleAuthentication.AppleAuthenticationScope.FULL_NAME, AppleAuthentication.AppleAuthenticationScope.EMAIL],
-      });
-    } catch (e: any) {
-      if (e?.code === 'ERR_REQUEST_CANCELED') throw new Cancelled();
-      throw new Error('Apple ile giriş açılamadı.');
-    }
-    if (!cred.identityToken) throw new Error('Apple ile giriş tamamlanamadı.');
-    const fullName = [cred.fullName?.givenName, cred.fullName?.familyName].filter(Boolean).join(' ');
-    finish(await request<AuthResult>('/auth/apple', { method: 'POST', body: { identityToken: cred.identityToken, fullName } }));
+    const { identityToken, fullName } = await appleCredential();
+    finish(await request<AuthResult>('/auth/apple', { method: 'POST', body: { identityToken, fullName } }));
   }, [finish]);
 
   const signInGoogle = useCallback(async () => {
-    // Yerel modül Expo Go'da yok; yalnızca gerçek uygulama derlemesinde yüklenir.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { GoogleSignin, statusCodes } = require('@react-native-google-signin/google-signin');
-    GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID, iosClientId: GOOGLE_IOS_CLIENT_ID });
-    let idToken: string | null = null;
-    try {
-      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-      const res = await GoogleSignin.signIn();
-      if (res.type === 'cancelled') throw new Cancelled();
-      idToken = res.data?.idToken ?? null;
-    } catch (e) {
-      if (e instanceof Cancelled || (e as any)?.code === statusCodes.SIGN_IN_CANCELLED) throw new Cancelled();
-      throw new Error('Google ile giriş açılamadı.');
-    }
-    if (!idToken) throw new Error('Google ile giriş tamamlanamadı.');
-    finish(await request<AuthResult>('/auth/google', { method: 'POST', body: { idToken } }));
+    finish(await request<AuthResult>('/auth/google', { method: 'POST', body: { idToken: await googleIdToken() } }));
   }, [finish]);
+
+  const linkProvider = useCallback(
+    async (kind: 'google' | 'apple') => {
+      const body = kind === 'google' ? { idToken: await googleIdToken() } : { identityToken: (await appleCredential()).identityToken };
+      const { user: u } = await request<{ user: User }>(`/me/link/${kind}`, { method: 'POST', body });
+      setUser(u);
+    },
+    [setUser],
+  );
+
+  const unlinkProvider = useCallback(
+    async (kind: 'google' | 'apple') => {
+      const { user: u } = await request<{ user: User }>(`/me/unlink/${kind}`, { method: 'POST' });
+      setUser(u);
+    },
+    [setUser],
+  );
+
+  const setMarketing = useCallback(
+    async (on: boolean) => {
+      const { user: u } = await request<{ user: User }>('/me', { method: 'PATCH', body: { marketingOptIn: on } });
+      setUser(u);
+    },
+    [setUser],
+  );
 
   const signOut = useCallback(async () => {
     await beforeSignOut?.().catch(() => {});
@@ -242,11 +282,14 @@ export function AuthProvider({ children, beforeSignOut }: { children: ReactNode;
       updateName,
       setCredentials,
       sendVerification,
+      linkProvider,
+      unlinkProvider,
+      setMarketing,
       verifyEmail,
       forgotPassword,
       resetPassword,
     }),
-    [user, remoteVersion, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials, sendVerification, verifyEmail, forgotPassword, resetPassword],
+    [user, remoteVersion, signInEmail, signInApple, signInGoogle, refresh, signOut, deleteAccount, updateName, setCredentials, sendVerification, linkProvider, unlinkProvider, setMarketing, verifyEmail, forgotPassword, resetPassword],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

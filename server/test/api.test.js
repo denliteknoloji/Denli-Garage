@@ -102,6 +102,19 @@ test('Google ile giriş: yeni hesap, tekrar giriş, şifreli hesapla çakışma'
   assert.equal(r.status, 409, 'şifreli hesabın e-postasıyla otomatik bağlanmaz');
   r = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: 'bozuk' } });
   assert.equal(r.status, 401);
+  // Şifreli hesaba Google bağla, başka hesabın Google'ı bağlanamaz, tek giriş yolu kaldırılamaz
+  r = await req('/api/me/link/google', { method: 'POST', token, body: { idToken: await googleToken({ sub: 'g-1', email: 'veli@gmail.com', email_verified: true }) } });
+  assert.equal(r.status, 409);
+  r = await req('/api/me/link/google', { method: 'POST', token, body: { idToken: await googleToken({ sub: 'g-ali', email: 'ali@test.dev', email_verified: true }) } });
+  assert.equal(r.json.user.providers.google, true);
+  assert.equal(r.json.user.emailVerified, true, 'aynı e-posta Google ile doğrulanır');
+  r = await req('/api/me/unlink/google', { method: 'POST', token });
+  assert.equal(r.json.user.providers.google, false);
+  await pool.query('UPDATE users SET email_verified = false WHERE email = $1', ['ali@test.dev']); // sonraki doğrulama testi için
+  const g = await req('/api/auth/google', { method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { idToken: await googleToken({ sub: 'g-solo', email: 'solo@gmail.com', email_verified: true }) } });
+  r = await req('/api/me/unlink/google', { method: 'POST', token: g.json.token });
+  assert.equal(r.status, 400, 'tek giriş yolu kaldırılamaz');
+  await pool.query('DELETE FROM users WHERE id = $1', [g.json.user.id]);
   await pool.query('DELETE FROM users WHERE id = $1', [id]); // sonraki testlerin sayıları değişmesin
 });
 
@@ -268,8 +281,22 @@ test('admin işlemleri', async () => {
   assert.equal(r.json.total, 1);
   await new Promise((res) => setTimeout(res, 100));
   assert.equal(outbox.at(-1).to, 'ali@test.dev');
+  r = await req('/admin-api/mail', { ...C, method: 'POST', body: { target: 'all', kind: 'marketing', subject: 'Kampanya', body: 'İndirim' } });
+  assert.equal(r.status, 400, 'izin vermeyen üyeye kampanya gitmez');
+  await req('/api/me', { method: 'PATCH', token, body: { marketingOptIn: true } });
+  r = await req('/admin-api/mail', { ...C, method: 'POST', body: { target: 'all', kind: 'marketing', subject: 'Kampanya', body: 'İndirim' } });
+  assert.equal(r.json.total, 1);
+  await new Promise((res) => setTimeout(res, 100));
+  const unsub = outbox.at(-1).text.match(/https:\/\/\S+unsubscribe\S+/)[0].replace('https://garage.getdenli.com', '');
+  r = await req(unsub);
+  assert.equal(r.status, 200);
+  assert.equal((await req('/api/me', { token })).json.user.marketingOptIn, false, 'abonelikten çık bağlantısı çalışır');
+  assert.equal((await req(unsub.replace(/t=\w/, 't=x'))).status, 200);
+  r = await req(`/admin-api/users/${userId}/send/reset`, { ...C, method: 'POST' });
+  assert.equal(r.status, 200);
+  assert.match(outbox.at(-1).subject, /şifre sıfırlama/);
   r = await req('/admin-api/mails', C);
-  assert.equal(r.json.mails[0].status, 'done');
+  assert.equal(r.json.mails[1].status, 'done');
   assert.equal(r.json.mails[0].sent, 1);
   r = await req('/admin-api/system', C);
   assert.equal(typeof r.json.dbMs, 'number');

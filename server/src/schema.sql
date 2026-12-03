@@ -112,3 +112,8 @@ CREATE TABLE IF NOT EXISTS emails (
   status     text NOT NULL DEFAULT 'sending',   -- sending | done
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Ticari elektronik ileti (kampanya e-postası) izni — 6563 sayılı Kanun: yalnız onay verenlere gönderilir
+ALTER TABLE users ADD COLUMN IF NOT EXISTS marketing_opt_in boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS marketing_opt_in_at timestamptz;
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'info';   -- info (hizmet bilgilendirme) | marketing

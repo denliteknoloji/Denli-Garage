@@ -5,7 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 
 import { q } from './db.js';
 import { notifyUser, waitForUser } from './events.js';
-import { checkCode, sendCode } from './mail.js';
+import { checkCode, checkUnsub, sendCode } from './mail.js';
 import { countImages, deleteImage, FREE_PHOTO_LIMIT, readImage, removeUserFiles, saveImage } from './files.js';
 import { ocr, parseReceipt } from './receipt.js';
 import { clientIp, hashPassword, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
@@ -24,6 +24,7 @@ export function userJson(u) {
     plus,
     plusUntil: u.plus_until,
     emailVerified: !!u.email && !!u.email_verified,
+    marketingOptIn: !!u.marketing_opt_in,
     providers: { password: !!u.password_hash, google: !!u.google_sub, apple: !!u.apple_sub },
   };
 }
@@ -135,6 +136,18 @@ api.post('/auth/apple', async (c) => {
   return socialLogin(c, 'apple_sub', identity, name);
 });
 
+// E-postadaki "Abonelikten çık" bağlantısı: imzalı, oturum gerektirmez
+api.get('/unsubscribe', async (c) => {
+  const u = c.req.query('u');
+  const page = (msg) =>
+    c.html(`<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Denli Garage</title>
+<body style="font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#F4F1E8;color:#10261E;display:grid;place-items:center;min-height:100vh;margin:0">
+<div style="background:#fff;padding:32px;border-radius:20px;max-width:380px;text-align:center"><b style="color:#0F3D2E">Denli Garage</b><p>${msg}</p></div></body></html>`);
+  if (!UUID_RE.test(String(u)) || !checkUnsub(u, c.req.query('t'))) return page('Bağlantı geçersiz.');
+  await q('UPDATE users SET marketing_opt_in = false WHERE id = $1', [u]);
+  return page('Kampanya ve yenilik e-postalarından çıkarıldın. Hesabınla ilgili zorunlu e-postalar (doğrulama, şifre sıfırlama) gelmeye devam eder. İstersen uygulamada Profil &gt; Hesap bilgileri\'nden yeniden açabilirsin.');
+});
+
 // ---- Şifremi unuttum: e-postaya 6 haneli kod, kodla yeni şifre ----
 api.post('/auth/forgot', async (c) => {
   if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
@@ -224,9 +237,69 @@ authed.delete('/me', async (c) => {
 });
 
 authed.patch('/me', async (c) => {
-  const { name } = await c.req.json().catch(() => ({}));
-  const clean = typeof name === 'string' ? name.trim().slice(0, 80) || null : null;
-  const { rows } = await q('UPDATE users SET name = $2 WHERE id = $1 RETURNING *', [c.get('user').id, clean]);
+  const body = await c.req.json().catch(() => ({}));
+  const user = c.get('user');
+  let row = user;
+  if ('name' in body) {
+    const clean = typeof body.name === 'string' ? body.name.trim().slice(0, 80) || null : null;
+    ({ rows: [row] } = await q('UPDATE users SET name = $2 WHERE id = $1 RETURNING *', [user.id, clean]));
+  }
+  if (typeof body.marketingOptIn === 'boolean') {
+    // İzin zamanı ispat için saklanır (6563 / İYS)
+    ({ rows: [row] } = await q(
+      'UPDATE users SET marketing_opt_in = $2, marketing_opt_in_at = CASE WHEN $2 THEN now() ELSE marketing_opt_in_at END WHERE id = $1 RETURNING *',
+      [user.id, body.marketingOptIn],
+    ));
+  }
+  return c.json({ user: userJson(row) });
+});
+
+// Hesaba Google / Apple bağla: e-posta+şifreyle kayıtlı kullanıcı sonradan sosyal giriş ekler.
+async function linkProvider(c, column, identity) {
+  const user = c.get('user');
+  const other = await q(`SELECT id FROM users WHERE ${column} = $1 AND id <> $2`, [identity.sub, user.id]);
+  if (other.rows[0]) return fail(c, 409, 'Bu hesap başka bir Denli Garage üyeliğine bağlı.');
+  // Sağlayıcının doğruladığı e-posta hesaptakiyle aynıysa e-posta da doğrulanmış sayılır.
+  const sameEmail = Boolean(identity.email && user.email && identity.email.toLowerCase() === String(user.email).toLowerCase());
+  const { rows } = await q(`UPDATE users SET ${column} = $2, email_verified = email_verified OR $3 WHERE id = $1 RETURNING *`, [
+    user.id,
+    identity.sub,
+    sameEmail,
+  ]);
+  return c.json({ user: userJson(rows[0]) });
+}
+
+authed.post('/me/link/google', async (c) => {
+  const { idToken } = await c.req.json().catch(() => ({}));
+  let identity;
+  try {
+    identity = await verifyGoogle(String(idToken ?? ''));
+  } catch {
+    return fail(c, 401, 'Google hesabı doğrulanamadı.');
+  }
+  return linkProvider(c, 'google_sub', identity);
+});
+
+authed.post('/me/link/apple', async (c) => {
+  const { identityToken } = await c.req.json().catch(() => ({}));
+  let identity;
+  try {
+    identity = await verifyApple(String(identityToken ?? ''));
+  } catch {
+    return fail(c, 401, 'Apple hesabı doğrulanamadı.');
+  }
+  return linkProvider(c, 'apple_sub', identity);
+});
+
+// Bağlantıyı kaldır: en az bir giriş yolu kalmalı.
+authed.post('/me/unlink/:provider', async (c) => {
+  const user = c.get('user');
+  const column = { google: 'google_sub', apple: 'apple_sub' }[c.req.param('provider')];
+  if (!column) return fail(c, 400, 'Geçersiz sağlayıcı.');
+  if (!user[column]) return c.json({ user: userJson(user) });
+  const left = [user.password_hash, user.google_sub, user.apple_sub].filter(Boolean).length;
+  if (left <= 1) return fail(c, 400, 'Hesabına girebileceğin başka bir yol yok. Önce e-posta ve şifre ekle.');
+  const { rows } = await q(`UPDATE users SET ${column} = NULL WHERE id = $1 RETURNING *`, [user.id]);
   return c.json({ user: userJson(rows[0]) });
 });
 

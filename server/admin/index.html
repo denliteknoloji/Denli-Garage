@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="DG Yönetim" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Denli Garage · Yönetim</title>
-  <link rel="stylesheet" href="/style.css?v=4" />
+  <link rel="stylesheet" href="/style.css?v=5" />
 </head>
 <body>
   <main id="login" class="login" hidden>
@@ -32,6 +32,8 @@
         <button data-view="users" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></svg><span>Üyeler</span></button>
         <button data-view="notify" class="tab"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2ZM10 20.5h4" /></svg><span>Bildirim</span></button>
         <button data-view="announce" class="tab"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l7 4V6L7 10H4ZM17.5 9a4 4 0 0 1 0 6" /></svg><span>Duyuru</span></button>
+        <button data-view="mail" class="tab"><svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" /></svg><span>Mail</span></button>
+        <button data-view="system" class="tab"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM9 19h6M12 15v4" /></svg><span>Sistem</span></button>
         <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Geçmiş</span></button>
       </nav>
       <button id="logout" class="btn ghost-light">Çıkış yap</button>
@@ -83,6 +85,11 @@
             <label><input type="radio" name="filter" value="disabled" /><span>Askıda</span></label>
           </div>
         </form>
+        <div id="select-bar" class="select-bar" hidden>
+          <span id="select-count"></span>
+          <button type="button" class="btn small primary" id="select-mail">Seçilenlere mail</button>
+          <button type="button" class="btn small ghost" id="select-clear">Seçimi temizle</button>
+        </div>
         <div id="user-list" class="list"></div>
         <div class="pager"><button id="prev" class="btn ghost">Önceki</button><span id="page" class="muted"></span><button id="next" class="btn ghost">Sonraki</button></div>
       </section>
@@ -149,6 +156,61 @@
         <div id="announce-list" class="list"></div>
       </section>
 
+      <!-- Mail -->
+      <section id="view-mail" class="view" hidden>
+        <div class="head"><div><h1>E-posta</h1><p class="muted" id="smtp-line">SMTP durumu kontrol ediliyor…</p></div></div>
+        <div class="card form">
+          <h2>Mail testi</h2>
+          <div class="row2 inline">
+            <input id="test-to" type="email" placeholder="test@ornek.com" aria-label="Test e-posta adresi" />
+            <button type="button" class="btn" id="test-send">Test gönder</button>
+          </div>
+          <p class="hint">Gönderim çalışıyor mu, şablon nasıl görünüyor diye kendi adresine gönder.</p>
+        </div>
+        <form id="mail-form" class="card form">
+          <h2>Mail gönder</h2>
+          <div class="seg" role="radiogroup" aria-label="Mail türü">
+            <label><input type="radio" name="kind" value="info" checked /><span>Bilgilendirme</span></label>
+            <label><input type="radio" name="kind" value="marketing" /><span>Kampanya</span></label>
+          </div>
+          <p class="hint" id="kind-hint">Hizmetle ilgili bilgilendirme (bakım, güncelleme, hesap). Tüm üyelere gönderilebilir.</p>
+          <label>Kime
+            <select name="target">
+              <option value="all">Tüm üyeler</option>
+              <option value="plus">Plus üyeler</option>
+              <option value="free">Ücretsiz üyeler</option>
+              <option value="verified">E-postası doğrulanmış üyeler</option>
+              <option value="users">Seçili üyeler</option>
+            </select>
+          </label>
+          <p class="hint" id="mail-selected" hidden></p>
+          <label>Konu <span class="count" data-for="msubject">0/120</span><input name="subject" maxlength="120" required data-count="msubject" /></label>
+          <label>Mesaj <span class="count" data-for="mbody">0/5000</span><textarea name="body" maxlength="5000" rows="8" required data-count="mbody" placeholder="Paragrafları boş satırla ayır. Başına 'Merhaba Ad,' otomatik eklenir."></textarea></label>
+          <p class="hint" id="mail-audience">Alıcı sayısı hesaplanıyor…</p>
+          <p class="error" id="mail-error" role="alert"></p>
+          <button class="btn primary">Gönder</button>
+        </form>
+        <h2 class="mt">Gönderilenler</h2>
+        <div id="mail-list" class="list"></div>
+      </section>
+
+      <!-- Sistem -->
+      <section id="view-system" class="view" hidden>
+        <div class="head">
+          <div><h1>Sistem</h1><p class="muted" id="sys-updated"></p></div>
+          <button class="btn" id="sys-refresh">Yenile</button>
+        </div>
+        <div class="kpis" id="sys-kpis"></div>
+        <div class="grid2">
+          <div class="card"><h2>Yedekler</h2><div id="sys-backups" class="list compact"></div></div>
+          <div class="card"><h2>Servisler</h2><div id="sys-services" class="list compact"></div></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Admin girişleri</h2><button type="button" class="btn small danger" id="sys-revoke">Tüm admin oturumlarını kapat</button></div>
+          <div id="sys-logins" class="list compact"></div>
+        </div>
+      </section>
+
       <!-- Geçmiş -->
       <section id="view-log" class="view" hidden>
         <div class="head"><div><h1>İşlem geçmişi</h1><p class="muted">Panelden yapılan son 100 işlem.</p></div></div>
@@ -161,7 +223,9 @@
       <button data-view="users" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" /></svg><span>Üyeler</span></button>
       <button data-view="notify" class="tab"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15l1.5-2ZM10 20.5h4" /></svg><span>Bildirim</span></button>
       <button data-view="announce" class="tab"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l7 4V6L7 10H4ZM17.5 9a4 4 0 0 1 0 6" /></svg><span>Duyuru</span></button>
-      <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Geçmiş</span></button>
+      <button data-view="mail" class="tab"><svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" /></svg><span>Mail</span></button>
+        <button data-view="system" class="tab"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM9 19h6M12 15v4" /></svg><span>Sistem</span></button>
+        <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Geçmiş</span></button>
     </nav>
   </div>
 
@@ -185,6 +249,9 @@
       <h3>Hesap</h3>
       <div class="btn-row">
         <button type="button" class="btn" id="ud-notify">Bildirim gönder</button>
+        <button type="button" class="btn" id="ud-mail">Mail gönder</button>
+        <button type="button" class="btn" id="ud-reset">Şifre sıfırlama maili</button>
+        <button type="button" class="btn" id="ud-verify">Doğrulama maili</button>
         <button type="button" class="btn" id="ud-copy">ID'yi kopyala</button>
         <button type="button" class="btn" id="ud-logout">Tüm cihazlardan çıkar</button>
         <button type="button" class="btn ghost" id="ud-disable"></button>
@@ -199,6 +266,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="/app.js?v=4" type="module"></script>
+  <script src="/app.js?v=5" type="module"></script>
 </body>
 </html>

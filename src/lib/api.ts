@@ -14,6 +14,7 @@ export interface User {
   plus: boolean;
   plusUntil: string | null;
   emailVerified?: boolean;
+  marketingOptIn?: boolean;
   providers: { password: boolean; google: boolean; apple: boolean };
 }
 

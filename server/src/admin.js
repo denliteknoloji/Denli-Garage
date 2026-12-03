@@ -9,7 +9,7 @@ import { userJson } from './api.js';
 import { q } from './db.js';
 import { notifyUser } from './events.js';
 import { FILES_DIR, removeUserFiles } from './files.js';
-import { emailLayout, sendMail, smtpStatus, textToHtml } from './mail.js';
+import { emailLayout, sendCode, sendMail, smtpStatus, textToHtml, unsubUrl } from './mail.js';
 import { sendPush, tokensFor } from './push.js';
 import { clientIp, newToken, rateLimit, tokenHash, verifyPassword } from './security.js';
 
@@ -88,7 +88,8 @@ guarded.get('/stats', async (c) => {
       (SELECT count(*) FROM users WHERE last_seen_at > now() - interval '1 day')::int AS active1,
       (SELECT count(*) FROM users WHERE disabled)::int AS disabled,
       (SELECT count(*) FROM files)::int AS files,
-      (SELECT count(*) FROM users WHERE email_verified)::int AS verified`);
+      (SELECT count(*) FROM users WHERE email_verified)::int AS verified,
+      (SELECT count(*) FROM users WHERE marketing_opt_in)::int AS "marketingOptIn"`);
   const series = await q(`
     SELECT to_char(d, 'YYYY-MM-DD') AS day,
       (SELECT count(*) FROM users WHERE created_at::date = d)::int AS signups,
@@ -286,9 +287,32 @@ guarded.post('/notify', async (c) => {
 // ---- E-posta: test, tek/çok üye, toplu ----
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-function brandedMail(subject, body) {
-  return { text: `${body}\n\nDenli Garage · garage.getdenli.com`, html: emailLayout({ preheader: body.slice(0, 90), title: subject, body: textToHtml(body) }) };
+function brandedMail(subject, body, unsubscribe) {
+  return {
+    text: `${body}\n\nDenli Garage · garage.getdenli.com${unsubscribe ? `\nAbonelikten çık: ${unsubscribe}` : ''}`,
+    html: emailLayout({ preheader: body.slice(0, 90), title: subject, body: textToHtml(body), unsubscribe }),
+  };
 }
+
+// Tek tuşla: şifre sıfırlama kodu / doğrulama kodu gönder
+guarded.post('/users/:id/send/:kind', async (c) => {
+  const kind = c.req.param('kind');
+  if (!['reset', 'verify'].includes(kind)) return fail(c, 400, 'Geçersiz işlem.');
+  const { rows } = await q('SELECT id, email, email_verified FROM users WHERE id = $1', [c.req.param('id')]);
+  const u = rows[0];
+  if (!u) return fail(c, 404, 'Kullanıcı bulunamadı.');
+  if (!u.email) return fail(c, 400, 'Bu üyenin e-postası yok.');
+  if (kind === 'verify' && u.email_verified) return fail(c, 400, 'E-postası zaten doğrulanmış.');
+  const st = await smtpStatus();
+  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  try {
+    await sendCode(u.id, u.email, kind);
+  } catch (e) {
+    return fail(c, 502, `Gönderilemedi: ${String(e.message).slice(0, 200)}`);
+  }
+  await log('mail', kind === 'reset' ? `Şifre sıfırlama kodu → ${u.email}` : `Doğrulama kodu → ${u.email}`, u.id);
+  return c.json({ ok: true });
+});
 
 guarded.post('/mail/test', async (c) => {
   const { to } = await c.req.json().catch(() => ({}));
@@ -314,38 +338,41 @@ const MAIL_WHERE = {
   verified: 'u.email_verified',
 };
 
-async function mailRecipients(target, userIds) {
+async function mailRecipients(target, userIds, kind = 'info') {
+  // Kampanya e-postası yalnızca izin verenlere (6563 sayılı Kanun); bilgilendirme herkese.
+  const consent = kind === 'marketing' ? ' AND u.marketing_opt_in' : '';
   if (target === 'users') {
     const ids = (Array.isArray(userIds) ? userIds : []).filter((x) => UUID_RE.test(String(x))).slice(0, 500);
     if (!ids.length) return [];
-    const { rows } = await q('SELECT id, email, name FROM users u WHERE u.id = ANY($1::uuid[]) AND u.email IS NOT NULL AND NOT u.disabled', [ids]);
+    const { rows } = await q(`SELECT id, email, name FROM users u WHERE u.id = ANY($1::uuid[]) AND u.email IS NOT NULL AND NOT u.disabled${consent}`, [ids]);
     return rows;
   }
   const where = MAIL_WHERE[target];
   if (!where) return null;
-  const { rows } = await q(`SELECT id, email, name FROM users u WHERE u.email IS NOT NULL AND NOT u.disabled AND ${where}`);
+  const { rows } = await q(`SELECT id, email, name FROM users u WHERE u.email IS NOT NULL AND NOT u.disabled AND ${where}${consent}`);
   return rows;
 }
 
 guarded.get('/mail/count', async (c) => {
   const ids = (c.req.query('ids') ?? '').split(',').filter(Boolean);
-  const list = await mailRecipients(c.req.query('target'), ids);
+  const list = await mailRecipients(c.req.query('target'), ids, c.req.query('kind'));
   return c.json({ recipients: list ? list.length : 0 });
 });
 
 guarded.post('/mail', async (c) => {
-  const { subject, body, target, userIds } = await c.req.json().catch(() => ({}));
+  const { subject, body, target, userIds, kind: rawKind } = await c.req.json().catch(() => ({}));
+  const kind = rawKind === 'marketing' ? 'marketing' : 'info';
   const sub = String(subject ?? '').trim();
   const txt = String(body ?? '').trim();
   if (!sub || sub.length > 120) return fail(c, 400, 'Konu 1-120 karakter olmalı.');
   if (!txt || txt.length > 5000) return fail(c, 400, 'Mesaj 1-5000 karakter olmalı.');
   const st = await smtpStatus();
   if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
-  const list = await mailRecipients(target, userIds);
+  const list = await mailRecipients(target, userIds, kind);
   if (list === null) return fail(c, 400, 'Hedef seç.');
-  if (!list.length) return fail(c, 400, 'Bu hedefte e-postası olan üye yok.');
+  if (!list.length) return fail(c, 400, kind === 'marketing' ? 'Bu hedefte kampanya e-postasına izin veren üye yok.' : 'Bu hedefte e-postası olan üye yok.');
   const tgt = target === 'users' ? `users:${list.length}` : target;
-  const { rows } = await q('INSERT INTO emails (subject, body, target, total) VALUES ($1, $2, $3, $4) RETURNING id', [sub, txt, tgt, list.length]);
+  const { rows } = await q('INSERT INTO emails (subject, body, target, total, kind) VALUES ($1, $2, $3, $4, $5) RETURNING id', [sub, txt, tgt, list.length, kind]);
   const id = rows[0].id;
   await log('mail', `${sub} → ${tgt} (${list.length} kişi)`, list.length === 1 ? list[0].id : null);
   // Arka planda sırayla gönder (SMTP sağlayıcısının hız sınırına takılmamak için yavaş).
@@ -354,7 +381,7 @@ guarded.post('/mail', async (c) => {
     let failed = 0;
     for (const r of list) {
       const hello = r.name ? `Merhaba ${r.name},\n\n` : 'Merhaba,\n\n';
-      const m = brandedMail(sub, hello + txt);
+      const m = brandedMail(sub, hello + txt, kind === 'marketing' ? unsubUrl(r.id) : undefined);
       try {
         await sendMail(r.email, sub, m.text, m.html);
         sent++;
@@ -371,7 +398,7 @@ guarded.post('/mail', async (c) => {
 });
 
 guarded.get('/mails', async (c) => {
-  const { rows } = await q('SELECT id, subject, target, total, sent, failed, status, created_at FROM emails ORDER BY created_at DESC LIMIT 50');
+  const { rows } = await q('SELECT id, subject, target, total, sent, failed, status, kind, created_at FROM emails ORDER BY created_at DESC LIMIT 50');
   return c.json({ mails: rows });
 });
 
@@ -394,7 +421,7 @@ guarded.get('/system', async (c) => {
       (SELECT count(*) FROM email_codes WHERE attempts >= 5 AND expires_at > now())::int AS locked_codes`);
   let disk = null;
   try {
-    const f = await statfs(FILES_DIR);
+    const f = await statfs(FILES_DIR).catch(() => statfs('/'));
     disk = { total: f.blocks * f.bsize, free: f.bavail * f.bsize };
   } catch {}
   let backups = null;

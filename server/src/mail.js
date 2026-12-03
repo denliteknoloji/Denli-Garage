@@ -1,6 +1,6 @@
 // E-posta gönderimi (SMTP) ve 6 haneli doğrulama kodları.
 // SMTP ayarlı değilse kod gönderilemez; uyarı sunucu günlüğüne yazılır (docker compose logs garage-api).
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 
 import { q } from './db.js';
@@ -38,7 +38,16 @@ export async function sendMail(to, subject, text, html) {
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /** Markalı e-posta şablonu (tablo düzeni + satır içi stil: Gmail, Outlook, Apple Mail uyumlu). body güvenilir HTML'dir. */
-export function emailLayout({ preheader = '', title, body, code, cta, footnote }) {
+const UNSUB_KEY = () => process.env.UNSUBSCRIBE_SECRET || process.env.DB_PASSWORD || 'dev';
+export const unsubToken = (userId) => createHmac('sha256', UNSUB_KEY()).update(`unsub:${userId}`).digest('base64url').slice(0, 32);
+export const unsubUrl = (userId) => `https://garage.getdenli.com/api/unsubscribe?u=${userId}&t=${unsubToken(userId)}`;
+export function checkUnsub(userId, token) {
+  const a = Buffer.from(unsubToken(userId));
+  const b = Buffer.from(String(token ?? ''));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function emailLayout({ preheader = '', title, body, code, cta, footnote, unsubscribe }) {
   const codeBlock = code
     ? `<tr><td style="padding:8px 32px 8px"><div style="background:#F4F1E8;border:1px solid #E3DFD3;border-radius:14px;padding:20px 12px;text-align:center;font-family:'SF Mono',Menlo,Consolas,monospace;font-size:36px;font-weight:700;letter-spacing:10px;color:#0A2A20">${esc(code)}</div></td></tr>`
     : '';
@@ -64,7 +73,7 @@ export function emailLayout({ preheader = '', title, body, code, cta, footnote }
 ${codeBlock}${ctaBlock}
 ${footnote ? `<tr><td style="padding:16px 32px 0;font-size:13px;line-height:20px;color:#5D6B64">${esc(footnote)}</td></tr>` : ''}
 <tr><td style="padding:28px 32px 28px"><div style="border-top:1px solid #E3DFD3;padding-top:18px;font-size:12px;line-height:18px;color:#7A8780">
-Bu e-posta Denli Garage hesabınla ilgili olduğu için gönderildi.<br>
+${unsubscribe ? `Bu e-postayı kampanya ve yenilik e-postalarına izin verdiğin için aldın. <a href="${esc(unsubscribe)}" style="color:#7A8780">Abonelikten çık</a><br>` : 'Bu e-posta Denli Garage hesabınla ilgili olduğu için gönderildi.<br>'}
 <a href="https://garage.getdenli.com" style="color:#0F3D2E;font-weight:600;text-decoration:none">garage.getdenli.com</a> · <a href="mailto:info@getdenli.com" style="color:#0F3D2E;text-decoration:none">info@getdenli.com</a> · <a href="https://garage.getdenli.com/gizlilik.html" style="color:#7A8780">Gizlilik</a>
 </div></td></tr>
 </table>

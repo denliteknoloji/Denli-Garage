@@ -194,7 +194,7 @@ export default function Profile() {
 
       {!IS_DEMO ? (
         <Card style={{ paddingVertical: space.xs }}>
-          <Row icon="lock" title="Giriş ve şifre" onPress={() => router.push('/hesap')} />
+          <Row icon="lock" title="Hesap ve giriş yöntemleri" onPress={() => router.push('/hesap')} />
           <Row icon="chart" title="İstatistikler" onPress={() => router.push('/istatistik')} />
           <Row
             icon="download"

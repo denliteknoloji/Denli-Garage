@@ -99,14 +99,14 @@ $('#logout').addEventListener('click', logout);
 $('#logout-m').addEventListener('click', logout);
 
 // ---- Sekmeler ----
-const VIEWS = ['overview', 'users', 'notify', 'announce', 'log'];
+const VIEWS = ['overview', 'users', 'notify', 'mail', 'announce', 'system', 'log'];
 function show(view) {
   if (!VIEWS.includes(view)) view = 'overview';
   history.replaceState(null, '', `#${view}`);
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $$('.view').forEach((sec) => (sec.hidden = sec.id !== `view-${view}`));
   window.scrollTo({ top: 0 });
-  const load = { overview: loadStats, users: loadUsers, notify: () => Promise.all([loadNotifications(), updateAudience()]), announce: loadAnnouncements, log: loadLog }[view];
+  const load = { overview: loadStats, users: loadUsers, notify: () => Promise.all([loadNotifications(), updateAudience()]), mail: loadMail, announce: loadAnnouncements, system: loadSystem, log: loadLog }[view];
   load().catch((err) => toast(err.message));
 }
 $$('.tab').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
@@ -201,6 +201,21 @@ $('#refresh').addEventListener('click', () => loadStats().then(() => toast('Gün
 // ---- Üyeler ----
 let page = 1;
 let current = null;
+const selected = new Map(); // id → etiket (mail için çoklu seçim)
+
+function syncSelectBar() {
+  $('#select-bar').hidden = selected.size === 0;
+  $('#select-count').textContent = `${selected.size} üye seçili`;
+}
+$('#select-clear').addEventListener('click', () => {
+  selected.clear();
+  syncSelectBar();
+  loadUsers();
+});
+$('#select-mail').addEventListener('click', () => {
+  $('#mail-form').elements.target.value = 'users';
+  show('mail');
+});
 
 async function loadUsers() {
   const f = new FormData($('#user-search'));
@@ -210,21 +225,34 @@ async function loadUsers() {
   $('#page').textContent = `Sayfa ${data.page} / ${Math.max(1, Math.ceil(data.total / 50))}`;
   $('#prev').disabled = page <= 1;
   $('#next').disabled = page * 50 >= data.total;
-  const rows = data.users.map((u) =>
-    h(
-      'button',
-      { type: 'button', class: `row-item${u.disabled ? ' off' : ''}`, onclick: () => openUser(u.id) },
-      h('div', { class: 'avatar' }, initials(u.name, u.email)),
-      h('div', { class: 'row-main' }, h('b', {}, u.name || u.email || 'İsimsiz'), h('span', {}, `${u.email || u.id} · ${providerText(u.providers)}`)),
+  const rows = data.users.map((u) => {
+    const box = h('input', { type: 'checkbox', class: 'pick', 'aria-label': `${u.name || u.email || 'Üye'} seç` });
+    box.checked = selected.has(u.id);
+    box.addEventListener('change', () => {
+      if (box.checked) selected.set(u.id, u.email || u.name || u.id);
+      else selected.delete(u.id);
+      syncSelectBar();
+    });
+    return h(
+      'div',
+      { class: `row-item${u.disabled ? ' off' : ''}` },
+      box,
       h(
-        'div',
-        { class: 'row-meta' },
-        h('span', { class: 'hide-sm' }, `${u.vehicles} araç`),
-        h('span', { class: 'hide-sm' }, ago(u.lastSeenAt)),
-        u.disabled ? h('span', { class: 'pill off' }, 'Askıda') : u.plus ? h('span', { class: 'pill plus' }, 'Plus') : h('span', { class: 'pill' }, 'Ücretsiz'),
+        'button',
+        { type: 'button', class: 'row-open', onclick: () => openUser(u.id) },
+        h('div', { class: 'avatar' }, initials(u.name, u.email)),
+        h('div', { class: 'row-main' }, h('b', {}, u.name || u.email || 'İsimsiz'), h('span', {}, `${u.email || u.id} · ${providerText(u.providers)}`)),
+        h(
+          'div',
+          { class: 'row-meta' },
+          h('span', { class: 'hide-sm' }, `${u.vehicles} araç`),
+          h('span', { class: 'hide-sm' }, ago(u.lastSeenAt)),
+          u.email && !u.emailVerified ? h('span', { class: 'pill hide-sm' }, 'Doğrulanmadı') : null,
+          u.disabled ? h('span', { class: 'pill off' }, 'Askıda') : u.plus ? h('span', { class: 'pill plus' }, 'Plus') : h('span', { class: 'pill' }, 'Ücretsiz'),
+        ),
       ),
-    ),
-  );
+    );
+  });
   $('#user-list').replaceChildren(...(rows.length ? rows : [h('p', { class: 'row-item muted' }, 'Üye bulunamadı.')]));
 }
 
@@ -326,6 +354,26 @@ $('#ud-copy').addEventListener('click', async () => {
   await navigator.clipboard.writeText(current.id).catch(() => {});
   toast('ID kopyalandı.');
 });
+$('#ud-mail').addEventListener('click', () => {
+  $('#user-dialog').close();
+  selected.clear();
+  selected.set(current.id, current.email || current.id);
+  syncSelectBar();
+  $('#mail-form').elements.target.value = 'users';
+  show('mail');
+  $('#mail-form').elements.subject.focus();
+});
+for (const [btn, kind, label] of [
+  ['#ud-reset', 'reset', 'Şifre sıfırlama kodu'],
+  ['#ud-verify', 'verify', 'Doğrulama kodu'],
+]) {
+  $(btn).addEventListener('click', () => {
+    if (!current.email) return ($('#ud-error').textContent = 'Bu üyenin e-postası yok.');
+    if (!confirm(`${label} ${current.email} adresine gönderilsin mi?`)) return;
+    userAction(() => call(`/users/${current.id}/send/${kind}`, { method: 'POST' }), `${label} gönderildi.`);
+  });
+}
+
 $('#ud-notify').addEventListener('click', () => {
   $('#user-dialog').close();
   const f = $('#notify-form');
@@ -448,8 +496,167 @@ async function loadAnnouncements() {
   $('#announce-list').replaceChildren(...(rows.length ? rows : [h('p', { class: 'row-item muted' }, 'Henüz duyuru yok.')]));
 }
 
+// ---- Mail ----
+const mform = $('#mail-form');
+const kindOf = () => mform.querySelector('input[name=kind]:checked').value;
+const fmtBytes = (n) => (n == null ? '—' : n > 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+let mailTimer;
+function updateMailAudience() {
+  const target = mform.elements.target.value;
+  const users = target === 'users';
+  $('#mail-selected').hidden = !users;
+  $('#mail-selected').textContent = users
+    ? selected.size
+      ? `Seçili: ${[...selected.values()].slice(0, 6).join(', ')}${selected.size > 6 ? ` ve ${selected.size - 6} kişi daha` : ''}`
+      : 'Üyeler sekmesinden kutucukla üye seç.'
+    : '';
+  $('#kind-hint').textContent =
+    kindOf() === 'marketing'
+      ? 'Kampanya ve tanıtım içeriği yalnızca uygulamada izin veren üyelere gider; e-postaya "Abonelikten çık" bağlantısı eklenir (6563 sayılı Kanun).'
+      : 'Hizmetle ilgili bilgilendirme (bakım, güncelleme, hesap). Tanıtım içeriği eklemeyin; o zaman Kampanya seçin.';
+  for (const el of mform.querySelectorAll('[data-count]')) $(`.count[data-for="${el.dataset.count}"]`).textContent = `${el.value.length}/${el.maxLength}`;
+  clearTimeout(mailTimer);
+  mailTimer = setTimeout(async () => {
+    const params = new URLSearchParams({ target, kind: kindOf(), ids: [...selected.keys()].join(',') });
+    const r = await call(`/mail/count?${params}`).catch(() => ({ recipients: 0 }));
+    $('#mail-audience').textContent = r.recipients ? `${nf.format(r.recipients)} kişiye gönderilecek.` : 'Bu hedefte gönderilecek kimse yok.';
+  }, 250);
+}
+mform.addEventListener('input', updateMailAudience);
+mform.addEventListener('change', updateMailAudience);
+
+mform.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(mform).entries());
+  $('#mail-error').textContent = '';
+  const body = { ...f, kind: kindOf(), userIds: f.target === 'users' ? [...selected.keys()] : undefined };
+  if (!confirm(`"${f.subject}" — ${$('#mail-audience').textContent} Gönderilsin mi?`)) return;
+  const btn = mform.querySelector('button');
+  btn.disabled = true;
+  try {
+    const r = await call('/mail', { method: 'POST', body });
+    toast(`${r.total} kişiye gönderim başladı.`);
+    mform.elements.subject.value = '';
+    mform.elements.body.value = '';
+    updateMailAudience();
+    loadMailList();
+    setTimeout(() => loadMailList().catch(() => {}), 4000);
+  } catch (err) {
+    $('#mail-error').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#test-send').addEventListener('click', async () => {
+  const to = $('#test-to').value.trim();
+  const btn = $('#test-send');
+  btn.disabled = true;
+  try {
+    await call('/mail/test', { method: 'POST', body: { to } });
+    toast(`Test e-postası ${to} adresine gönderildi.`);
+    loadMailList();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+const mailTarget = (t) =>
+  t.startsWith('test:')
+    ? `Test · ${t.slice(5)}`
+    : t.startsWith('users:')
+      ? `${t.slice(6)} seçili üye`
+      : ({ all: 'Tüm üyeler', plus: 'Plus üyeler', free: 'Ücretsiz üyeler', verified: 'Doğrulanmış üyeler' }[t] ?? t);
+
+async function loadMailList() {
+  const { mails } = await call('/mails');
+  const rows = mails.map((m) =>
+    h(
+      'div',
+      { class: 'row-item' },
+      h('div', { class: 'row-main' }, h('b', {}, m.subject), h('span', {}, `${mailTarget(m.target)}${m.kind === 'marketing' ? ' · Kampanya' : ''}`)),
+      h(
+        'div',
+        { class: 'row-meta' },
+        m.status === 'sending' ? h('span', { class: 'pill plus' }, `Gönderiliyor ${m.sent}/${m.total}`) : h('span', { class: 'pill ok' }, `${m.sent}/${m.total} gitti`),
+        m.failed ? h('span', { class: 'pill off' }, `${m.failed} hata`) : null,
+        h('span', { class: 'hide-sm' }, ago(m.created_at)),
+      ),
+    ),
+  );
+  $('#mail-list').replaceChildren(...(rows.length ? rows : [h('p', { class: 'row-item muted' }, 'Henüz e-posta gönderilmedi.')]));
+}
+
+async function loadMail() {
+  updateMailAudience();
+  await loadMailList();
+  const st = await call('/system').catch(() => null);
+  const smtp = st?.smtp;
+  $('#smtp-line').textContent = !smtp ? 'SMTP durumu alınamadı.' : smtp.ok ? `SMTP çalışıyor · ${smtp.user ?? ''} · ${smtp.host ?? ''}` : `SMTP çalışmıyor: ${smtp.error}`;
+  $('#smtp-line').style.color = smtp?.ok ? 'var(--ok)' : 'var(--danger)';
+}
+
+// ---- Sistem ----
+function statusRow(level, title, detail) {
+  return h('div', { class: 'row-item' }, h('span', { class: `status-dot ${level}` }), h('div', { class: 'row-main' }, h('b', {}, title), h('span', {}, detail)));
+}
+
+async function loadSystem() {
+  const s = await call('/system');
+  const up = s.uptime > 86400 ? `${Math.floor(s.uptime / 86400)} gün` : `${Math.floor(s.uptime / 3600)} sa ${Math.floor((s.uptime % 3600) / 60)} dk`;
+  const diskUsed = s.disk ? 1 - s.disk.free / s.disk.total : null;
+  const memUsed = 1 - s.memory.osFree / s.memory.osTotal;
+  const kpi = (label, val, sub, cls = '') => h('div', { class: `kpi ${cls}` }, h('span', {}, label), h('b', {}, val), sub ? h('small', {}, sub) : null);
+  $('#sys-kpis').replaceChildren(
+    kpi('Çalışma süresi', up, `Node ${s.node}`, 'hero'),
+    kpi('Veritabanı yanıtı', `${s.dbMs} ms`, `Boyut ${fmtBytes(Number(s.db.size))}`, s.dbMs > 200 ? 'alert' : ''),
+    kpi('Disk', diskUsed == null ? '—' : `%${Math.round(diskUsed * 100)}`, s.disk ? `${fmtBytes(s.disk.free)} boş` : null, diskUsed > 0.85 ? 'alert' : ''),
+    kpi('Bellek (sunucu)', `%${Math.round(memUsed * 100)}`, `Uygulama ${fmtBytes(s.memory.rss)}`, memUsed > 0.9 ? 'alert' : ''),
+    kpi('Yük (1 dk)', s.load[0].toFixed(2)),
+    kpi('Açık oturum', nf.format(s.db.sessions), `${nf.format(s.db.sessions_active)} son 24 saat`),
+    kpi('Belge fotoğrafı', nf.format(s.db.files), fmtBytes(Number(s.db.files_bytes))),
+    kpi('Hatalı admin girişi (24 sa)', nf.format(s.db.admin_fails), s.db.admin_fails ? 'Aşağıdaki listeye bak' : 'Temiz', s.db.admin_fails ? 'alert' : ''),
+  );
+
+  const b = s.backups;
+  const last = b?.[0];
+  const ageH = last ? (Date.now() - new Date(last.at).getTime()) / 3600000 : null;
+  $('#sys-backups').replaceChildren(
+    !b
+      ? statusRow('bad', 'Yedek klasörü okunamadı', '/srv/backups konteynere bağlı değil ya da yok.')
+      : !last
+        ? statusRow('bad', 'Hiç yedek yok', 'Gece yedeği (cron) çalışmıyor olabilir.')
+        : statusRow(ageH < 26 ? 'ok' : 'bad', ageH < 26 ? 'Yedekler güncel' : 'Son yedek eski!', `Son yedek ${ago(last.at)} · ${b.length} dosya`),
+    ...(b ?? []).slice(0, 8).map((f) => h('div', { class: 'row-item' }, h('div', { class: 'row-main' }, h('b', {}, f.name), h('span', {}, `${fmtBytes(f.size)} · ${fmtDateTime(f.at)}`)))),
+  );
+
+  const sec = s.security;
+  $('#sys-services').replaceChildren(
+    statusRow(s.smtp?.ok ? 'ok' : 'bad', 'E-posta (SMTP)', s.smtp?.ok ? `${s.smtp.user} · ${s.smtp.host}` : (s.smtp?.error ?? 'Bilinmiyor')),
+    statusRow('ok', 'Veritabanı', `${s.dbMs} ms · ${fmtBytes(Number(s.db.size))}`),
+    statusRow(sec.googleLogin ? 'ok' : 'warn', 'Google ile giriş', sec.googleLogin ? 'Açık' : 'GOOGLE_CLIENT_IDS boş'),
+    statusRow(sec.appleLogin ? 'ok' : 'warn', 'Apple ile giriş', sec.appleLogin ? 'Sunucu hazır (ücretli Apple hesabı gerekir)' : 'Kapalı'),
+    statusRow(sec.revenuecat ? 'ok' : 'warn', 'Abonelik (RevenueCat)', sec.revenuecat ? 'Webhook anahtarı var' : 'Ayarlı değil'),
+    statusRow(sec.expoToken ? 'ok' : 'warn', 'Push güvenliği (Expo token)', sec.expoToken ? 'Açık' : 'İsteğe bağlı, kapalı'),
+    statusRow(s.db.locked_codes ? 'warn' : 'ok', 'Kod denemeleri', s.db.locked_codes ? `${s.db.locked_codes} kod çok yanlış denemeyle kilitlendi` : 'Şüpheli deneme yok'),
+  );
+  $('#sys-logins').replaceChildren(
+    ...(s.logins.length ? s.logins.map((l) => statusRow(l.action === 'login' ? 'ok' : 'bad', l.detail, fmtDateTime(l.created_at))) : [h('p', { class: 'row-item muted' }, 'Kayıt yok.')]),
+  );
+  $('#sys-updated').textContent = `Güncellendi: ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
+}
+$('#sys-refresh').addEventListener('click', () => loadSystem().then(() => toast('Güncellendi.')).catch((e) => toast(e.message)));
+$('#sys-revoke').addEventListener('click', async () => {
+  if (!confirm('Bu oturum dahil tüm admin oturumları kapanacak. Devam edilsin mi?')) return;
+  await call('/sessions/revoke-all', { method: 'POST' }).catch(() => {});
+  showLogin();
+});
+
 // ---- Geçmiş ----
-const ACTION_LABEL = { plus: 'Plus', disable: 'Askı', delete: 'Silme', notify: 'Bildirim', announce: 'Duyuru', logout: 'Oturum', export: 'Dışa aktarma' };
+const ACTION_LABEL = { plus: 'Plus', disable: 'Askı', delete: 'Silme', notify: 'Bildirim', announce: 'Duyuru', logout: 'Oturum', export: 'Dışa aktarma', mail: 'E-posta', login: 'Giriş', 'login-fail': 'Hatalı giriş' };
 async function loadLog() {
   const { log } = await call('/log');
   const rows = log.map((l) =>

@@ -1,16 +1,23 @@
 // Hesap bilgileri: ad, e-posta ile giriş (Apple/Google kullanıcıları için ekleme) ve şifre değiştirme.
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, View } from 'react-native';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import { useEffect, useState } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, Switch, View } from 'react-native';
 
 import { Button, Card, Field, Screen, T } from '@/components/ui';
-import { useAuth } from '@/lib/auth';
+import { appleSignInAllowed, Cancelled, googleAvailable, useAuth } from '@/lib/auth';
+import { IS_DEMO } from '@/lib/demo';
 import { colors, space } from '@/theme';
 
 const isRelay = (email: string | null | undefined) => !!email && email.endsWith('@privaterelay.appleid.com');
 
 export default function Account() {
-  const { user, updateName, setCredentials } = useAuth();
+  const { user, updateName, setCredentials, linkProvider, unlinkProvider, setMarketing } = useAuth();
+  const [appleOk, setAppleOk] = useState(false);
+  const [linking, setLinking] = useState<string | null>(null);
+  useEffect(() => {
+    if (appleSignInAllowed) AppleAuthentication.isAvailableAsync().then(setAppleOk, () => setAppleOk(false));
+  }, []);
   const [name, setName] = useState(user?.name ?? '');
   const [savingName, setSavingName] = useState(false);
 
@@ -59,6 +66,32 @@ export default function Account() {
     }
   };
 
+  const toggleLink = async (kind: 'google' | 'apple') => {
+    const label = kind === 'google' ? 'Google' : 'Apple';
+    const linked = user.providers[kind];
+    if (linked) {
+      const sure = await new Promise<boolean>((res) =>
+        Alert.alert(`${label} bağlantısı kaldırılsın mı?`, `Bundan sonra ${label} ile giriş yapamazsın; diğer giriş yöntemlerin çalışmaya devam eder.`, [
+          { text: 'Vazgeç', style: 'cancel', onPress: () => res(false) },
+          { text: 'Kaldır', style: 'destructive', onPress: () => res(true) },
+        ]),
+      );
+      if (!sure) return;
+    }
+    setLinking(kind);
+    try {
+      if (linked) await unlinkProvider(kind);
+      else {
+        await linkProvider(kind);
+        Alert.alert(`${label} bağlandı`, `Artık ${label} ile de giriş yapabilirsin.`);
+      }
+    } catch (e) {
+      if (!(e instanceof Cancelled)) Alert.alert('İşlem yapılamadı', e instanceof Error ? e.message : 'Tekrar dene.');
+    } finally {
+      setLinking(null);
+    }
+  };
+
   const providers = [user.providers.apple && 'Apple', user.providers.google && 'Google', user.providers.password && 'E-posta ve şifre']
     .filter(Boolean)
     .join(', ');
@@ -76,6 +109,52 @@ export default function Account() {
             onPress={saveName}
           />
         </Card>
+
+        {!IS_DEMO && (googleAvailable || appleOk || user.providers.google || user.providers.apple) ? (
+          <Card style={{ gap: space.md }}>
+            <View style={{ gap: 2 }}>
+              <T variant="h3">Bağlı hesaplar</T>
+              <T variant="small">{"Google ya da Apple'ı bağlarsan şifre yazmadan tek dokunuşla girersin."}</T>
+            </View>
+            {(['google', 'apple'] as const)
+              .filter((k) => user.providers[k] || (k === 'google' ? googleAvailable : appleOk))
+              .map((k) => (
+                <View key={k} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                  <View style={{ flex: 1 }}>
+                    <T variant="h3">{k === 'google' ? 'Google' : 'Apple'}</T>
+                    <T variant="small" color={user.providers[k] ? colors.ok : colors.muted}>
+                      {user.providers[k] ? 'Bağlı' : 'Bağlı değil'}
+                    </T>
+                  </View>
+                  <Button
+                    title={linking === k ? 'Bekle…' : user.providers[k] ? 'Kaldır' : 'Bağla'}
+                    variant={user.providers[k] ? 'danger' : 'primary'}
+                    disabled={!!linking}
+                    onPress={() => toggleLink(k)}
+                    style={{ minWidth: 110 }}
+                  />
+                </View>
+              ))}
+          </Card>
+        ) : null}
+
+        {!IS_DEMO && user.email ? (
+          <Card style={{ gap: space.sm }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <T variant="h3">Kampanya ve yenilik e-postaları</T>
+                <T variant="small">Yeni özellikler, Plus fırsatları. İstediğin zaman kapatabilirsin.</T>
+              </View>
+              <Switch
+                value={!!user.marketingOptIn}
+                onValueChange={(v) => setMarketing(v).catch((e) => Alert.alert('Kaydedilemedi', (e as Error).message))}
+                trackColor={{ true: colors.green3, false: colors.line }}
+                accessibilityLabel="Kampanya ve yenilik e-postaları"
+              />
+            </View>
+            <T variant="small">Doğrulama ve şifre sıfırlama gibi hesabınla ilgili e-postalar bu ayardan bağımsız olarak gönderilir.</T>
+          </Card>
+        ) : null}
 
         <Card style={{ gap: space.md }}>
           <View style={{ gap: 2 }}>
