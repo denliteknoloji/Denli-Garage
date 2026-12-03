@@ -63,8 +63,13 @@ export function DateField({
           mode="date"
           display="inline"
           locale="tr-TR"
-          onChange={(_e, date) => {
-            if (date) onChange(toISO(date));
+          themeVariant="light"
+          accentColor={colors.green}
+          onChange={(e, date) => {
+            if (e.type === 'set' && date) {
+              onChange(toISO(date));
+              setIosOpen(false);
+            }
           }}
         />
       ) : null}
