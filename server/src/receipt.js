@@ -62,6 +62,46 @@ const CATEGORY_RULES = [
   ['Bakım', /SERV[İI]S|BAKIM|YA[ĞG] DE[ĞG]|F[İI]LTRE|AK[ÜU]|BALATA|YEDEK PAR[ÇC]A|OTO SANAY/],
 ];
 
+// Bilinen akaryakıt istasyonları, servisler ve marketler: OCR bozuk okusa da gövdede bir kez geçmesi yeter.
+const BRANDS = [
+  [/\bOPET\b/, 'Opet'],
+  [/\bSHELL\b/, 'Shell'],
+  [/\bBP\b|BRITISH\s*PETROL/, 'BP'],
+  [/PETROL\s*OF[İI]S[İI]/, 'Petrol Ofisi'],
+  [/TOTAL\s*ENERG|\bTOTAL\b/, 'TotalEnergies'],
+  [/AYTEM[İI]Z/, 'Aytemiz'],
+  [/LUKO[İI]L/, 'Lukoil'],
+  [/\bTP\b.*PETROL|TÜRK[İI]YE\s*PETROL/, 'TP'],
+  [/ALPET/, 'Alpet'],
+  [/MOIL\b/, 'Moil'],
+  [/SUNPET/, 'Sunpet'],
+  [/KADOOIL|KADOİL/, 'Kadoil'],
+  [/M[İI]GROS/, 'Migros'],
+  [/CARREFOUR/, 'CarrefourSA'],
+  [/\bA101\b/, 'A101'],
+  [/\bB[İI]M\b/, 'BİM'],
+  [/\bŞOK\b/, 'ŞOK'],
+  [/[İI]SPARK|ISPARK/, 'İSPARK'],
+  [/OTOYOL|KGM|HGS\b/, 'Otoyol / köprü'],
+  [/PET[ROL]*\s*L[İI]MAN/, 'Petrol Limanı'],
+];
+
+/** Fişten okunaklı işletme adı: önce bilinen marka, yoksa ilk satırlardan temiz görünen bir satır; emin değilse null. */
+function findMerchant(all, lines) {
+  for (const [re, name] of BRANDS) if (re.test(all)) return name;
+  for (const raw of lines.slice(0, 6)) {
+    const l = raw.replace(/\s+/g, ' ').trim();
+    const chars = l.replace(/\s/g, '');
+    const letters = (chars.match(/[A-Za-zÇĞİÖŞÜçğıöşü]/g) ?? []).length;
+    const words = l.split(' ').filter((w) => /^[A-Za-zÇĞİÖŞÜçğıöşü.&-]{3,}$/.test(w));
+    // Bozuk OCR satırları (|, tek harfler, sembol yığını) not alanına girmesin
+    if (chars.length >= 4 && letters / chars.length >= 0.8 && words.length >= 1 && words.join('').length >= 5 && !/[|_~^*#@]/.test(l)) {
+      return l.slice(0, 40);
+    }
+  }
+  return null;
+}
+
 export function parseReceipt(text) {
   const lines = String(text)
     .split(/\r?\n/)
@@ -118,6 +158,6 @@ export function parseReceipt(text) {
     }
   }
 
-  const merchant = lines.find((l) => /[A-Za-zÇĞİÖŞÜçğıöşü]{3,}/.test(l))?.slice(0, 40) ?? null;
+  const merchant = findMerchant(all, lines);
   return { amount, date, liters, category, merchant };
 }

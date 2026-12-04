@@ -25,7 +25,7 @@ KREDİ KARTI *1.850,00`);
   assert.equal(r.date, '2026-12-02');
   assert.equal(r.liters, 35.42);
   assert.equal(r.category, 'Yakıt');
-  assert.equal(r.merchant, 'OPET PETROLCÜLÜK A.Ş.');
+  assert.equal(r.merchant, 'Opet');
 });
 
 test('servis faturası, toplam alt satırda, gelecek tarih yok sayılır', () => {
@@ -51,4 +51,12 @@ test('tanınmayan fiş', () => {
 test('OCR gürültüsü: bozuk ayraç ve kart satırı', () => {
   const r = parseReceipt('OPET\nKDV “20 *308,30\nTOPLAM *1.,850,00\nKREDİ KARTI *1.850,00');
   assert.equal(r.amount, 1850);
+});
+
+test('bozuk OCR satırı işletme adı olarak alınmaz', () => {
+  const r = parseReceipt('Mu | | İl yplir v\n12.11.2026\nTOPLAM *190,80');
+  assert.equal(r.merchant, null);
+  assert.equal(r.amount, 190.8);
+  assert.equal(parseReceipt('KARDEŞLER OTO YIKAMA\nTOPLAM 250,00').merchant, 'KARDEŞLER OTO YIKAMA');
+  assert.equal(parseReceipt('xx\nSHEL L PETROL\nSHELL\nTOPLAM 1.250,00').merchant, 'Shell');
 });
