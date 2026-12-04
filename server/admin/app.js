@@ -604,8 +604,8 @@ function statusRow(level, title, detail) {
   return h('div', { class: 'row-item' }, h('span', { class: `status-dot ${level}` }), h('div', { class: 'row-main' }, h('b', {}, title), h('span', {}, detail)));
 }
 
-async function loadSystem() {
-  const s = await call('/system');
+async function loadSystem(fresh = false) {
+  const s = await call(fresh ? '/system?smtp=1' : '/system');
   const up = s.uptime > 86400 ? `${Math.floor(s.uptime / 86400)} gün` : `${Math.floor(s.uptime / 3600)} sa ${Math.floor((s.uptime % 3600) / 60)} dk`;
   const diskUsed = s.disk ? 1 - s.disk.free / s.disk.total : null;
   const memUsed = 1 - s.memory.osFree / s.memory.osTotal;
@@ -648,7 +648,7 @@ async function loadSystem() {
   );
   $('#sys-updated').textContent = `Güncellendi: ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}`;
 }
-$('#sys-refresh').addEventListener('click', () => loadSystem().then(() => toast('Güncellendi.')).catch((e) => toast(e.message)));
+$('#sys-refresh').addEventListener('click', () => loadSystem(true).then(() => toast('Güncellendi.')).catch((e) => toast(e.message)));
 $('#sys-revoke').addEventListener('click', async () => {
   if (!confirm('Bu oturum dahil tüm admin oturumları kapanacak. Devam edilsin mi?')) return;
   await call('/sessions/revoke-all', { method: 'POST' }).catch(() => {});

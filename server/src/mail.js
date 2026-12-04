@@ -32,7 +32,13 @@ export async function sendMail(to, subject, text, html) {
     console.warn(`[mail] SMTP ayarlı değil, gönderilemedi: ${to} · ${subject.replace(/\d{6}/, '******')}`);
     return;
   }
-  await t.sendMail({ from: process.env.SMTP_FROM || `Denli Garage <${process.env.SMTP_USER}>`, to, subject, text, html });
+  try {
+    await t.sendMail({ from: process.env.SMTP_FROM || `Denli Garage <${process.env.SMTP_USER}>`, to, subject, text, html });
+    markSmtp(true);
+  } catch (e) {
+    markSmtp(false, String(e.message).slice(0, 200));
+    throw e;
+  }
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -89,17 +95,24 @@ export function textToHtml(text) {
     .join('');
 }
 
-/** SMTP bağlantısını dener: { configured, ok, error } */
-export async function smtpStatus() {
+/** SMTP durumu: bağlantı testi 10 dakikada bir yapılır (her istekte giriş denemek hosting'in IP engeline yol açar).
+ *  Son gerçek gönderimin sonucu da durumu günceller. */
+let smtpCache = { at: 0, value: null };
+export function markSmtp(ok, error) {
+  smtpCache = { at: Date.now(), value: { configured: true, ok, host: process.env.SMTP_HOST, user: process.env.SMTP_USER, ...(error ? { error } : {}) } };
+}
+export async function smtpStatus({ fresh = false } = {}) {
   if (process.env.NODE_ENV === 'test') return { configured: true, ok: true };
   const t = getTransport();
   if (!t) return { configured: false, ok: false, error: 'SMTP ayarlı değil' };
+  if (!fresh && smtpCache.value && Date.now() - smtpCache.at < 10 * 60_000) return smtpCache.value;
   try {
     await t.verify();
-    return { configured: true, ok: true, host: process.env.SMTP_HOST, user: process.env.SMTP_USER };
+    markSmtp(true);
   } catch (e) {
-    return { configured: true, ok: false, host: process.env.SMTP_HOST, error: String(e.message).slice(0, 200) };
+    markSmtp(false, String(e.message).slice(0, 200));
   }
+  return smtpCache.value;
 }
 
 const hashCode = (code) => createHash('sha256').update(code).digest();

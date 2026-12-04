@@ -303,8 +303,7 @@ guarded.post('/users/:id/send/:kind', async (c) => {
   if (!u) return fail(c, 404, 'Kullanıcı bulunamadı.');
   if (!u.email) return fail(c, 400, 'Bu üyenin e-postası yok.');
   if (kind === 'verify' && u.email_verified) return fail(c, 400, 'E-postası zaten doğrulanmış.');
-  const st = await smtpStatus();
-  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  if (!(await smtpStatus()).configured) return fail(c, 400, 'SMTP ayarlı değil.');
   try {
     await sendCode(u.id, u.email, kind);
   } catch (e) {
@@ -318,8 +317,7 @@ guarded.post('/mail/test', async (c) => {
   const { to } = await c.req.json().catch(() => ({}));
   const addr = String(to ?? '').trim();
   if (!EMAIL_RE.test(addr)) return fail(c, 400, 'Geçerli bir e-posta yaz.');
-  const st = await smtpStatus();
-  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  if (!(await smtpStatus()).configured) return fail(c, 400, 'SMTP ayarlı değil.');
   const m = brandedMail('Test e-postası', `Bu bir test e-postasıdır. Denli Garage e-posta gönderimi çalışıyor.\n\nGönderim zamanı: ${new Date().toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })}`);
   try {
     await sendMail(addr, 'Denli Garage test e-postası', m.text, m.html);
@@ -366,8 +364,7 @@ guarded.post('/mail', async (c) => {
   const txt = String(body ?? '').trim();
   if (!sub || sub.length > 120) return fail(c, 400, 'Konu 1-120 karakter olmalı.');
   if (!txt || txt.length > 5000) return fail(c, 400, 'Mesaj 1-5000 karakter olmalı.');
-  const st = await smtpStatus();
-  if (!st.ok) return fail(c, 400, `SMTP çalışmıyor: ${st.error}`);
+  if (!(await smtpStatus()).configured) return fail(c, 400, 'SMTP ayarlı değil.');
   const list = await mailRecipients(target, userIds, kind);
   if (list === null) return fail(c, 400, 'Hedef seç.');
   if (!list.length) return fail(c, 400, kind === 'marketing' ? 'Bu hedefte kampanya e-postasına izin veren üye yok.' : 'Bu hedefte e-postası olan üye yok.');
@@ -404,7 +401,6 @@ guarded.get('/mails', async (c) => {
 
 // ---- Sistem: sağlık, yedekler, güvenlik ----
 const BACKUP_DIR = process.env.BACKUP_DIR ?? '/backups';
-let smtpCache = { at: 0, value: null };
 
 guarded.get('/system', async (c) => {
   const t0 = Date.now();
@@ -435,7 +431,7 @@ guarded.get('/system', async (c) => {
     );
     backups = items.filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 30);
   } catch {}
-  if (Date.now() - smtpCache.at > 60_000) smtpCache = { at: Date.now(), value: await smtpStatus() };
+  const smtp = await smtpStatus({ fresh: c.req.query('smtp') === '1' });
   const logins = await q(`SELECT action, detail, created_at FROM admin_log WHERE action IN ('login', 'login-fail') ORDER BY created_at DESC LIMIT 15`);
   const mem = process.memoryUsage();
   return c.json({
@@ -448,7 +444,7 @@ guarded.get('/system', async (c) => {
     db: db.rows[0],
     disk,
     backups,
-    smtp: smtpCache.value,
+    smtp,
     security: {
       googleLogin: Boolean(process.env.GOOGLE_CLIENT_IDS),
       appleLogin: Boolean(process.env.APPLE_AUDIENCES),
