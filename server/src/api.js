@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
-import { q } from './db.js';
+import { audit, q } from './db.js';
 import { notifyUser, waitForUser } from './events.js';
 import { checkCode, checkUnsub, sendCode } from './mail.js';
 import { countImages, deleteImage, FREE_PHOTO_LIMIT, readImage, removeUserFiles, saveImage } from './files.js';
@@ -31,6 +31,14 @@ export function userJson(u) {
 
 const fail = (c, status, error) => c.json({ error }, status);
 
+// Kayıtlara eklenen kaynak: IP ve uygulama platformu (ios / android / web)
+const src = (c) => {
+  const p = String(c.req.header('x-platform') ?? '').slice(0, 16);
+  return `${clientIp(c)}${p ? ` · ${p}` : ''}`;
+};
+// Zamanlama farkıyla "bu e-posta kayıtlı mı" anlaşılmasın diye bilinmeyen e-postada da şifre karması hesaplanır.
+const DUMMY_HASH = await hashPassword('denli-garage-yok');
+
 async function startSession(c, user) {
   const token = newToken();
   const platform = String(c.req.header('x-platform') ?? '').slice(0, 16) || null;
@@ -39,7 +47,9 @@ async function startSession(c, user) {
 }
 
 function authLimit(c) {
-  return rateLimit(`auth:${clientIp(c)}`, 20, 10 * 60_000);
+  const ok = rateLimit(`auth:${clientIp(c)}`, 20, 10 * 60_000);
+  if (!ok && rateLimit(`authlog:${clientIp(c)}`, 1, 10 * 60_000)) audit('security', `Giriş denemeleri sınırlandı (10 dk) · ${src(c)}`);
+  return ok;
 }
 
 export const api = new Hono();
@@ -61,6 +71,7 @@ api.post('/auth/register', async (c) => {
     [email.trim().toLowerCase(), hash, cleanName],
   );
   if (!rows[0]) return fail(c, 409, 'Bu e-postayla zaten bir hesap var. Giriş yap.');
+  audit('register', `E-postayla kayıt · ${src(c)}`, rows[0].id);
   sendCode(rows[0].id, rows[0].email, 'verify').catch((e) => console.error('doğrulama kodu', e.message));
   return startSession(c, rows[0]);
 });
@@ -69,17 +80,31 @@ api.post('/auth/login', async (c) => {
   if (!authLimit(c)) return fail(c, 429, 'Çok fazla deneme. Biraz sonra tekrar dene.');
   const { email, password } = await c.req.json().catch(() => ({}));
   if (typeof email !== 'string' || typeof password !== 'string') return fail(c, 400, 'E-posta ve şifre gerekli.');
-  const { rows } = await q('SELECT * FROM users WHERE email = $1', [email.trim()]);
+  const mail = email.trim().toLowerCase();
+  // Aynı hesaba farklı IP'lerden şifre denemesi de sınırlanır.
+  if (!rateLimit(`login:${mail}`, 10, 15 * 60_000)) {
+    if (rateLimit(`loginlog:${mail}`, 1, 15 * 60_000)) audit('security', `Hesap 15 dk kilitlendi (çok hatalı şifre) · ${mail.slice(0, 80)} · ${src(c)}`);
+    return fail(c, 429, 'Çok fazla hatalı deneme. 15 dakika sonra tekrar dene ya da şifreni sıfırla.');
+  }
+  const { rows } = await q('SELECT * FROM users WHERE email = $1', [mail]);
   const user = rows[0];
-  const ok = user ? await verifyPassword(password, user.password_hash) : false;
-  if (!ok) return fail(c, 401, 'E-posta ya da şifre yanlış.');
-  if (user.disabled) return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
+  if (!user || !ok) {
+    audit('user-login-fail', `${user ? 'Hatalı şifre' : 'Kayıtsız e-posta'} · ${mail.slice(0, 80)} · ${src(c)}`, user?.id ?? null);
+    return fail(c, 401, 'E-posta ya da şifre yanlış.');
+  }
+  if (user.disabled) {
+    audit('security', `Askıdaki hesap giriş denedi · ${src(c)}`, user.id);
+    return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  }
+  audit('user-login', `E-postayla giriş · ${src(c)}`, user.id);
   return startSession(c, user);
 });
 
 // Sosyal giriş: önce sağlayıcı kimliğiyle bulunur. Aynı e-posta şifreli bir hesaba aitse otomatik bağlanmaz
 // (doğrulanmamış e-postayla önceden hesap açıp başkasının hesabını ele geçirmeyi önler).
 async function socialLogin(c, column, identity, name) {
+  const label = column === 'google_sub' ? 'Google' : 'Apple';
   let { rows } = await q(`SELECT * FROM users WHERE ${column} = $1`, [identity.sub]);
   let user = rows[0];
   if (!user) {
@@ -87,6 +112,7 @@ async function socialLogin(c, column, identity, name) {
       const existing = await q('SELECT * FROM users WHERE email = $1', [identity.email]);
       const other = existing.rows[0];
       if (other && other.password_hash) {
+        audit('user-login-fail', `${label}: e-posta şifreli hesaba ait, bağlanmadı · ${src(c)}`, other.id);
         return fail(c, 409, 'Bu e-postayla şifreli bir hesap var. E-posta ve şifrenle giriş yap.');
       }
       if (other) {
@@ -102,9 +128,15 @@ async function socialLogin(c, column, identity, name) {
         Boolean(identity.email),
       ]));
       user = rows[0];
+      audit('register', `${label} ile kayıt · ${src(c)}`, user.id);
+      return startSession(c, user);
     }
   }
-  if (user.disabled) return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  if (user.disabled) {
+    audit('security', `Askıdaki hesap ${label} ile giriş denedi · ${src(c)}`, user.id);
+    return fail(c, 403, 'Bu hesap askıya alındı. info@getdenli.com adresine yaz.');
+  }
+  audit('user-login', `${label} ile giriş · ${src(c)}`, user.id);
   return startSession(c, user);
 }
 
@@ -115,7 +147,8 @@ api.post('/auth/google', async (c) => {
   let identity;
   try {
     identity = await verifyGoogle(idToken);
-  } catch {
+  } catch (e) {
+    audit('user-login-fail', `Google token doğrulanamadı (${String(e?.code ?? e?.message ?? '').slice(0, 60)}) · ${src(c)}`);
     return fail(c, 401, 'Google girişi doğrulanamadı.');
   }
   return socialLogin(c, 'google_sub', identity, identity.name);
@@ -128,7 +161,8 @@ api.post('/auth/apple', async (c) => {
   let identity;
   try {
     identity = await verifyApple(identityToken);
-  } catch {
+  } catch (e) {
+    audit('user-login-fail', `Apple token doğrulanamadı (${String(e?.code ?? e?.message ?? '').slice(0, 60)}) · ${src(c)}`);
     return fail(c, 401, 'Apple girişi doğrulanamadı.');
   }
   // Apple adı yalnızca ilk girişte gönderir.
@@ -145,6 +179,7 @@ api.get('/unsubscribe', async (c) => {
 <div style="background:#fff;padding:32px;border-radius:20px;max-width:380px;text-align:center"><b style="color:#0F3D2E">Denli Garage</b><p>${msg}</p></div></body></html>`);
   if (!UUID_RE.test(String(u)) || !checkUnsub(u, c.req.query('t'))) return page('Bağlantı geçersiz.');
   await q('UPDATE users SET marketing_opt_in = false WHERE id = $1', [u]);
+  audit('consent', `E-postadaki bağlantıyla kampanya izni geri alındı · ${clientIp(c)}`, u);
   return page('Kampanya ve yenilik e-postalarından çıkarıldın. Hesabınla ilgili zorunlu e-postalar (doğrulama, şifre sıfırlama) gelmeye devam eder. İstersen uygulamada Profil &gt; Hesap bilgileri\'nden yeniden açabilirsin.');
 });
 
@@ -156,8 +191,16 @@ api.post('/auth/forgot', async (c) => {
   const { rows } = await q('SELECT id, email, disabled FROM users WHERE email = $1', [email.trim()]);
   const u = rows[0];
   // Hesabın olup olmadığı belli edilmez (e-posta taraması önlenir)
-  if (u && !u.disabled && rateLimit(`forgot:${u.id}`, 3, 15 * 60_000)) {
-    await sendCode(u.id, u.email, 'reset').catch((e) => console.error('sıfırlama kodu', e.message));
+  if (!u) audit('reset', `Şifre sıfırlama: kayıtsız e-posta · ${email.trim().toLowerCase().slice(0, 80)} · ${src(c)}`);
+  else if (u.disabled) audit('security', `Askıdaki hesap şifre sıfırlama istedi · ${src(c)}`, u.id);
+  else if (!rateLimit(`forgot:${u.id}`, 3, 15 * 60_000)) audit('security', `Şifre sıfırlama sınırı aşıldı · ${src(c)}`, u.id);
+  else {
+    try {
+      await sendCode(u.id, u.email, 'reset');
+      audit('reset', `Şifre sıfırlama kodu gönderildi · ${src(c)}`, u.id);
+    } catch (e) {
+      audit('mail-fail', `Şifre sıfırlama kodu gönderilemedi: ${String(e.message).slice(0, 120)}`, u.id);
+    }
   }
   return c.json({ ok: true });
 });
@@ -168,11 +211,15 @@ api.post('/auth/reset', async (c) => {
   if (typeof password !== 'string' || password.length < 8 || password.length > 200) return fail(c, 400, 'Yeni şifre en az 8 karakter olmalı.');
   const { rows } = await q('SELECT * FROM users WHERE email = $1', [String(email ?? '').trim()]);
   const u = rows[0];
-  if (!u || u.disabled || !(await checkCode(u.id, 'reset', code))) return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  if (!u || u.disabled || !(await checkCode(u.id, 'reset', code))) {
+    if (u) audit('code-fail', `Yanlış ya da süresi geçmiş sıfırlama kodu · ${src(c)}`, u.id);
+    return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  }
   const hash = await hashPassword(password);
   // Kod e-postaya geldiği için e-posta da doğrulanmış olur; eski oturumlar kapanır.
   const upd = await q('UPDATE users SET password_hash = $2, email_verified = true WHERE id = $1 RETURNING *', [u.id, hash]);
   await q('DELETE FROM sessions WHERE user_id = $1', [u.id]);
+  audit('reset', `Şifre kodla yenilendi, tüm oturumlar kapatıldı · ${src(c)}`, u.id);
   return startSession(c, upd.rows[0]);
 });
 
@@ -185,7 +232,7 @@ authed.use('*', async (c, next) => {
   if (!token) return fail(c, 401, 'Oturum gerekli.');
   const { rows } = await q(
     `UPDATE sessions s SET last_used_at = now() FROM users u
-     WHERE s.token_hash = $1 AND u.id = s.user_id RETURNING u.*`,
+     WHERE s.token_hash = $1 AND u.id = s.user_id AND s.last_used_at > now() - interval '90 days' RETURNING u.*`,
     [tokenHash(token)],
   );
   const user = rows[0];
@@ -232,6 +279,7 @@ authed.post('/auth/logout', async (c) => {
 authed.delete('/me', async (c) => {
   const id = c.get('user').id;
   await q('DELETE FROM users WHERE id = $1', [id]);
+  audit('account-delete', `Üye hesabını sildi (${String(c.get('user').email ?? 'e-postasız').slice(0, 80)}) · ${src(c)}`, id);
   await removeUserFiles(id);
   return c.json({ ok: true });
 });
@@ -250,6 +298,8 @@ authed.patch('/me', async (c) => {
       'UPDATE users SET marketing_opt_in = $2, marketing_opt_in_at = CASE WHEN $2 THEN now() ELSE marketing_opt_in_at END WHERE id = $1 RETURNING *',
       [user.id, body.marketingOptIn],
     ));
+    if (body.marketingOptIn !== !!user.marketing_opt_in)
+      audit('consent', `Kampanya e-postası izni ${body.marketingOptIn ? 'verildi' : 'geri alındı'} · ${src(c)}`, user.id);
   }
   return c.json({ user: userJson(row) });
 });
@@ -258,7 +308,10 @@ authed.patch('/me', async (c) => {
 async function linkProvider(c, column, identity) {
   const user = c.get('user');
   const other = await q(`SELECT id FROM users WHERE ${column} = $1 AND id <> $2`, [identity.sub, user.id]);
-  if (other.rows[0]) return fail(c, 409, 'Bu hesap başka bir Denli Garage üyeliğine bağlı.');
+  if (other.rows[0]) {
+    audit('security', `Başka üyeye bağlı ${column === 'google_sub' ? 'Google' : 'Apple'} hesabı bağlanmak istendi · ${src(c)}`, user.id);
+    return fail(c, 409, 'Bu hesap başka bir Denli Garage üyeliğine bağlı.');
+  }
   // Sağlayıcının doğruladığı e-posta hesaptakiyle aynıysa e-posta da doğrulanmış sayılır.
   const sameEmail = Boolean(identity.email && user.email && identity.email.toLowerCase() === String(user.email).toLowerCase());
   const { rows } = await q(`UPDATE users SET ${column} = $2, email_verified = email_verified OR $3 WHERE id = $1 RETURNING *`, [
@@ -266,6 +319,7 @@ async function linkProvider(c, column, identity) {
     identity.sub,
     sameEmail,
   ]);
+  audit('link', `${column === 'google_sub' ? 'Google' : 'Apple'} hesabı bağlandı · ${src(c)}`, user.id);
   return c.json({ user: userJson(rows[0]) });
 }
 
@@ -300,6 +354,7 @@ authed.post('/me/unlink/:provider', async (c) => {
   const left = [user.password_hash, user.google_sub, user.apple_sub].filter(Boolean).length;
   if (left <= 1) return fail(c, 400, 'Hesabına girebileceğin başka bir yol yok. Önce e-posta ve şifre ekle.');
   const { rows } = await q(`UPDATE users SET ${column} = NULL WHERE id = $1 RETURNING *`, [user.id]);
+  audit('link', `${c.req.param('provider') === 'google' ? 'Google' : 'Apple'} bağlantısı kaldırıldı · ${src(c)}`, user.id);
   return c.json({ user: userJson(rows[0]) });
 });
 
@@ -309,15 +364,25 @@ authed.post('/me/verify-email/send', async (c) => {
   if (!user.email) return fail(c, 400, 'Hesabında e-posta yok.');
   if (user.email_verified) return c.json({ ok: true, already: true });
   if (!rateLimit(`verify:${user.id}`, 5, 60 * 60_000)) return fail(c, 429, 'Çok fazla kod istendi. Bir saat sonra tekrar dene.');
-  await sendCode(user.id, user.email, 'verify');
+  try {
+    await sendCode(user.id, user.email, 'verify');
+  } catch (e) {
+    audit('mail-fail', `Doğrulama kodu gönderilemedi: ${String(e.message).slice(0, 120)}`, user.id);
+    return fail(c, 502, 'E-posta şu an gönderilemedi. Biraz sonra tekrar dene.');
+  }
+  audit('verify', `Doğrulama kodu gönderildi · ${src(c)}`, user.id);
   return c.json({ ok: true });
 });
 
 authed.post('/me/verify-email', async (c) => {
   const user = c.get('user');
   const { code } = await c.req.json().catch(() => ({}));
-  if (!(await checkCode(user.id, 'verify', code))) return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  if (!(await checkCode(user.id, 'verify', code))) {
+    audit('code-fail', `Yanlış ya da süresi geçmiş doğrulama kodu · ${src(c)}`, user.id);
+    return fail(c, 400, 'Kod yanlış ya da süresi doldu.');
+  }
   const { rows } = await q('UPDATE users SET email_verified = true WHERE id = $1 RETURNING *', [user.id]);
+  audit('verify', `E-posta doğrulandı · ${src(c)}`, user.id);
   notifyUser(user.id);
   return c.json({ user: userJson(rows[0]) });
 });
@@ -329,7 +394,10 @@ authed.post('/me/credentials', async (c) => {
   const { email, password, currentPassword } = await c.req.json().catch(() => ({}));
   if (typeof password !== 'string' || password.length < 8 || password.length > 200) return fail(c, 400, 'Yeni şifre en az 8 karakter olmalı.');
   if (user.password_hash) {
-    if (!(await verifyPassword(String(currentPassword ?? ''), user.password_hash))) return fail(c, 401, 'Mevcut şifren yanlış.');
+    if (!(await verifyPassword(String(currentPassword ?? ''), user.password_hash))) {
+      audit('user-login-fail', `Şifre değiştirme: mevcut şifre yanlış · ${src(c)}`, user.id);
+      return fail(c, 401, 'Mevcut şifren yanlış.');
+    }
   }
   let newEmail = user.email;
   if (!user.password_hash && typeof email === 'string' && email.trim()) {
@@ -348,6 +416,7 @@ authed.post('/me/credentials', async (c) => {
   if (changed) sendCode(user.id, newEmail, 'verify').catch((e) => console.error('doğrulama kodu', e.message));
   // Diğer cihazlardaki oturumlar kapanır, bu cihaz açık kalır.
   await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [user.id, tokenHash(c.get('token'))]);
+  audit('password', `${user.password_hash ? 'Şifre değiştirildi' : 'E-posta ve şifre eklendi'}${changed ? ' (yeni e-posta)' : ''}, diğer oturumlar kapatıldı · ${src(c)}`, user.id);
   return c.json({ user: userJson(rows[0]) });
 });
 
@@ -396,11 +465,16 @@ authed.post('/receipts/scan', imageLimit, async (c) => {
   let text;
   try {
     text = await ocr(buf);
-  } catch {
+  } catch (e) {
+    audit('receipt', `Fiş okunamadı (OCR hatası: ${String(e?.message ?? '').slice(0, 80)})`, user.id);
     return fail(c, 400, 'Fiş okunamadı. Daha aydınlık bir yerde, fişi düz tutarak tekrar dene.');
   }
   const result = parseReceipt(text);
-  if (!result.amount && !result.date) return fail(c, 422, 'Fişte tutar bulunamadı. Fişin tamamı görünecek şekilde tekrar çek.');
+  if (!result.amount && !result.date) {
+    audit('receipt', 'Fiş okundu ama tutar bulunamadı', user.id);
+    return fail(c, 422, 'Fişte tutar bulunamadı. Fişin tamamı görünecek şekilde tekrar çek.');
+  }
+  audit('receipt', `Fiş okundu${result.amount ? ` · ₺${result.amount}` : ''}${result.merchant ? ` · ${String(result.merchant).slice(0, 40)}` : ''}`, user.id);
   return c.json(result);
 });
 
@@ -417,8 +491,10 @@ authed.put('/data', bodyLimit({ maxSize: 2 * 1024 * 1024, onError: (c) => fail(c
   const baseVersion = Number(body?.baseVersion ?? 0);
   if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.vehicles))
     return fail(c, 400, 'Veri biçimi hatalı.');
-  if (data.vehicles.length > FREE_VEHICLE_LIMIT && !userJson(user).plus)
+  if (data.vehicles.length > FREE_VEHICLE_LIMIT && !userJson(user).plus) {
+    if (rateLimit(`limitlog:${user.id}`, 1, 24 * 60 * 60_000)) audit('limit', 'Ücretsiz araç sınırına takıldı (Plus fırsatı)', user.id);
     return fail(c, 402, 'Ücretsiz planda 1 araç eklenebilir. Daha fazlası için Plus gerekli.');
+  }
 
   if (baseVersion === 0) {
     const { rows } = await q(
@@ -477,11 +553,17 @@ const ACTIVE_EVENTS = new Set(['INITIAL_PURCHASE', 'RENEWAL', 'UNCANCELLATION', 
 export const webhooks = new Hono();
 webhooks.post('/revenuecat', async (c) => {
   const secret = process.env.REVENUECAT_WEBHOOK_SECRET;
-  if (!secret || !safeEqual(c.req.header('authorization') ?? '', `Bearer ${secret}`)) return fail(c, 401, 'unauthorized');
+  if (!secret || !safeEqual(c.req.header('authorization') ?? '', `Bearer ${secret}`)) {
+    if (rateLimit(`rclog:${clientIp(c)}`, 1, 60 * 60_000)) audit('security', `Yetkisiz abonelik webhook isteği · ${clientIp(c)}`);
+    return fail(c, 401, 'unauthorized');
+  }
   const { event } = await c.req.json().catch(() => ({}));
   const userId = event?.app_user_id;
   const exp = event?.expiration_at_ms ? new Date(Number(event.expiration_at_ms)) : null;
-  if (!event || !UUID_RE.test(String(userId))) return c.json({ ok: true, ignored: true });
+  if (!event || !UUID_RE.test(String(userId))) {
+    if (event?.type && event.type !== 'TEST') audit('purchase', `Tanınmayan kullanıcıya abonelik olayı: ${String(event.type).slice(0, 40)} · ${String(userId).slice(0, 40)}`);
+    return c.json({ ok: true, ignored: true });
+  }
   if (ACTIVE_EVENTS.has(event.type) && exp) {
     await q(
       `UPDATE users SET plus_until = GREATEST(COALESCE(plus_until, 'epoch'), $2), plus_source = 'store' WHERE id = $1`,
@@ -490,6 +572,13 @@ webhooks.post('/revenuecat', async (c) => {
   } else if (event.type === 'EXPIRATION' && exp) {
     await q(`UPDATE users SET plus_until = $2 WHERE id = $1 AND plus_source = 'store'`, [userId, exp]);
   }
+  const TYPE_TR = { INITIAL_PURCHASE: 'Plus satın alındı', RENEWAL: 'Plus yenilendi', CANCELLATION: 'Plus iptal edildi (süre sonuna kadar açık)', UNCANCELLATION: 'Plus iptali geri alındı', EXPIRATION: 'Plus süresi doldu', BILLING_ISSUE: 'Ödeme sorunu', PRODUCT_CHANGE: 'Plan değişti', NON_RENEWING_PURCHASE: 'Tek seferlik Plus alındı', REFUND: 'İade edildi' };
+  const price = event.price_in_purchased_currency ? ` · ${event.price_in_purchased_currency} ${event.currency ?? ''}`.trimEnd() : '';
+  audit(
+    'purchase',
+    `${TYPE_TR[event.type] ?? String(event.type).slice(0, 40)} · ${String(event.product_id ?? '').slice(0, 60)}${price}${event.store ? ` · ${String(event.store).slice(0, 20)}` : ''}${exp ? ` · bitiş ${exp.toLocaleDateString('tr-TR')}` : ''}`,
+    userId,
+  );
   notifyUser(userId);
   return c.json({ ok: true });
 });

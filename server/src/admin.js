@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 
 import { userJson } from './api.js';
-import { q } from './db.js';
+import { audit, q } from './db.js';
 import { notifyUser } from './events.js';
 import { FILES_DIR, removeUserFiles } from './files.js';
 import { emailLayout, sendCode, sendMail, smtpStatus, textToHtml, unsubUrl } from './mail.js';
@@ -20,17 +20,22 @@ const fail = (c, status, error) => c.json({ error }, status);
 
 export const admin = new Hono();
 
-const log = (action, detail = '', userId = null) =>
-  q('INSERT INTO admin_log (action, detail, user_id) VALUES ($1, $2, $3)', [action, String(detail).slice(0, 300), userId]).catch(() => {});
+const log = audit;
 
 // Çapraz site istekleri engellensin: çerez SameSite=Strict + değiştiren her istekte özel başlık.
 admin.use('*', async (c, next) => {
-  if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'denli-admin') return fail(c, 403, 'forbidden');
+  if (c.req.method !== 'GET' && c.req.header('x-requested-with') !== 'denli-admin') {
+    await log('security', `Panel: başlıksız istek engellendi · ${c.req.method} ${c.req.path} · ${clientIp(c)}`);
+    return fail(c, 403, 'forbidden');
+  }
   await next();
 });
 
 admin.post('/login', async (c) => {
-  if (!rateLimit(`admin:${clientIp(c)}`, 5, 15 * 60_000)) return fail(c, 429, 'Çok fazla deneme. 15 dakika bekle.');
+  if (!rateLimit(`admin:${clientIp(c)}`, 5, 15 * 60_000)) {
+    if (rateLimit(`adminlog:${clientIp(c)}`, 1, 15 * 60_000)) await log('security', `Panel girişi kilitlendi (çok deneme) · ${clientIp(c)}`);
+    return fail(c, 429, 'Çok fazla deneme. 15 dakika bekle.');
+  }
   const { email, password } = await c.req.json().catch(() => ({}));
   const wantEmail = Buffer.from(String(process.env.ADMIN_EMAIL ?? '').toLowerCase());
   const gotEmail = Buffer.from(String(email ?? '').trim().toLowerCase());
@@ -494,11 +499,37 @@ guarded.post('/announcements/:id/toggle', async (c) => {
   return c.json({ active: rows[0].active });
 });
 
+// Kayıt türleri: panel > Kayıtlar filtreleri
+const LOG_TYPES = {
+  user: ['register', 'user-login', 'verify', 'link', 'password', 'consent', 'account-delete', 'reset', 'limit'],
+  purchase: ['purchase', 'plus'],
+  mail: ['mail', 'mail-fail', 'verify', 'reset'],
+  security: ['security', 'user-login-fail', 'code-fail', 'login-fail', 'login', 'disable', 'logout'],
+  receipt: ['receipt'],
+  admin: ['login', 'login-fail', 'plus', 'disable', 'delete', 'notify', 'announce', 'logout', 'export', 'mail'],
+  system: ['system', 'error', 'mail-fail'],
+};
+
 guarded.get('/log', async (c) => {
+  const types = LOG_TYPES[c.req.query('type')] ?? null;
+  const search = String(c.req.query('q') ?? '').trim().slice(0, 80);
+  const before = Number(c.req.query('before'));
   const { rows } = await q(
-    `SELECT l.*, u.email, u.name FROM admin_log l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.created_at DESC LIMIT 100`,
+    `SELECT l.*, u.email, u.name FROM admin_log l LEFT JOIN users u ON u.id = l.user_id
+     WHERE ($1::text[] IS NULL OR l.action = ANY($1))
+       AND ($2 = '' OR l.detail ILIKE '%' || $2 || '%' OR u.email ILIKE '%' || $2 || '%' OR u.name ILIKE '%' || $2 || '%')
+       AND ($3::bigint IS NULL OR l.id < $3)
+     ORDER BY l.id DESC LIMIT 100`,
+    [types, search.replace(/[%_\\]/g, '\\$&'), Number.isSafeInteger(before) && before > 0 ? before : null],
   );
-  return c.json({ log: rows });
+  const { rows: [counts] } = await q(
+    `SELECT count(*) FILTER (WHERE created_at > now() - interval '1 day')::int AS day,
+            count(*) FILTER (WHERE created_at > now() - interval '1 day' AND action = ANY($1))::int AS security,
+            count(*) FILTER (WHERE created_at > now() - interval '1 day' AND action IN ('error', 'mail-fail'))::int AS errors
+     FROM admin_log`,
+    [['security', 'user-login-fail', 'code-fail', 'login-fail']],
+  );
+  return c.json({ log: rows, counts, more: rows.length === 100 });
 });
 
 guarded.get('/notifications', async (c) => {

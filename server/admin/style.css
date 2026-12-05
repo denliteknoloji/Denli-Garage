@@ -90,6 +90,7 @@ label { position: relative; }
 .main { min-width: 0; padding: 32px clamp(16px, 4vw, 48px) 48px; }
 .mobile-top, .bottom-nav { display: none; }
 .view { display: grid; gap: 18px; max-width: 1180px; }
+.view > * { min-width: 0; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .head p { margin-top: 4px; }
 
@@ -137,6 +138,14 @@ label { position: relative; }
 .seg label { display: block; cursor: pointer; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg span { display: block; padding: 8px 14px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.seg-scroll { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg-scroll::-webkit-scrollbar { display: none; }
+.seg-scroll span { white-space: nowrap; }
+.pill.bad { background: #f8e3e1; color: var(--danger); }
+.pill.warn { background: #fdf0d5; color: #8a5a00; }
+.pill.buy { background: var(--brass-soft); color: #7a5d00; }
+.pill.info { background: #e3ecf6; color: #24518a; }
+#log-more { justify-self: center; margin-top: 4px; }
 .seg input:checked + span { background: var(--white); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 
 .list { display: grid; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }

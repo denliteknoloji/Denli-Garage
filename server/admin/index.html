@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="DG Yönetim" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Denli Garage · Yönetim</title>
-  <link rel="stylesheet" href="/style.css?v=6" />
+  <link rel="stylesheet" href="/style.css?v=7" />
 </head>
 <body>
   <main id="login" class="login" hidden>
@@ -34,7 +34,7 @@
         <button data-view="announce" class="tab"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l7 4V6L7 10H4ZM17.5 9a4 4 0 0 1 0 6" /></svg><span>Duyuru</span></button>
         <button data-view="mail" class="tab"><svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" /></svg><span>Mail</span></button>
         <button data-view="system" class="tab"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM9 19h6M12 15v4" /></svg><span>Sistem</span></button>
-        <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Geçmiş</span></button>
+        <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Kayıtlar</span></button>
       </nav>
       <button id="logout" class="btn ghost-light">Çıkış yap</button>
     </aside>
@@ -213,8 +213,26 @@
 
       <!-- Geçmiş -->
       <section id="view-log" class="view" hidden>
-        <div class="head"><div><h1>İşlem geçmişi</h1><p class="muted">Panelden yapılan son 100 işlem.</p></div></div>
+        <div class="head">
+          <div><h1>Sistem kayıtları</h1><p class="muted">Üye, ödeme, e-posta, güvenlik ve panel olaylarının tamamı. 1 yıl saklanır.</p></div>
+          <button id="log-refresh" class="btn" type="button">Yenile</button>
+        </div>
+        <div class="kpis" id="log-kpis"></div>
+        <form id="log-search" class="toolbar">
+          <input name="q" type="search" placeholder="E-posta, ad, IP ya da metin ara" aria-label="Kayıtlarda ara" />
+          <div class="seg seg-scroll" role="radiogroup" aria-label="Kayıt türü">
+            <label><input type="radio" name="type" value="" checked /><span>Hepsi</span></label>
+            <label><input type="radio" name="type" value="user" /><span>Üyeler</span></label>
+            <label><input type="radio" name="type" value="purchase" /><span>Ödemeler</span></label>
+            <label><input type="radio" name="type" value="mail" /><span>E-posta</span></label>
+            <label><input type="radio" name="type" value="security" /><span>Güvenlik</span></label>
+            <label><input type="radio" name="type" value="receipt" /><span>Fiş</span></label>
+            <label><input type="radio" name="type" value="admin" /><span>Panel</span></label>
+            <label><input type="radio" name="type" value="system" /><span>Sistem</span></label>
+          </div>
+        </form>
         <div id="log-list" class="list"></div>
+        <button id="log-more" class="btn" type="button" hidden>Daha eski kayıtlar</button>
       </section>
     </div>
 
@@ -225,7 +243,7 @@
       <button data-view="announce" class="tab"><svg viewBox="0 0 24 24"><path d="M4 10v4h3l7 4V6L7 10H4ZM17.5 9a4 4 0 0 1 0 6" /></svg><span>Duyuru</span></button>
       <button data-view="mail" class="tab"><svg viewBox="0 0 24 24"><path d="M4 6.5h16v11H4v-11Zm0 .5 8 6 8-6" /></svg><span>Mail</span></button>
         <button data-view="system" class="tab"><svg viewBox="0 0 24 24"><path d="M4 5h16v10H4zM9 19h6M12 15v4" /></svg><span>Sistem</span></button>
-        <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Geçmiş</span></button>
+        <button data-view="log" class="tab"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></svg><span>Kayıtlar</span></button>
     </nav>
   </div>
 
@@ -266,6 +284,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <script src="/app.js?v=6" type="module"></script>
+  <script src="/app.js?v=7" type="module"></script>
 </body>
 </html>

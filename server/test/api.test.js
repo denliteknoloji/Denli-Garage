@@ -391,3 +391,38 @@ test('kullanıcı hesabını siler', async () => {
   assert.deepEqual(rows[0], { u: 0, d: 0, p: 0, f: 0 });
   assert.equal(fs2.existsSync(`${process.env.FILES_DIR}/${userId}`), false, 'fotoğraflar diskten silinir');
 });
+
+test('sistem kayıtları: üye olayları, güvenlik ve filtre', async () => {
+  const { newToken, tokenHash } = await import('../src/security.js');
+  const t = newToken();
+  await pool.query(`INSERT INTO admin_sessions (token_hash, expires_at) VALUES ($1, now() + interval '1 hour')`, [tokenHash(t)]);
+  const C = { host: 'admin.test', headers: { 'x-requested-with': 'denli-admin', cookie: `dg_admin=${t}` } };
+  const ip = { 'x-forwarded-for': '10.0.0.77', 'x-platform': 'ios' };
+  let r = await req('/api/auth/register', { method: 'POST', body: { email: 'log@test.dev', password: 'sifre12345' }, headers: ip });
+  assert.equal(r.status, 200);
+  await req('/api/auth/login', { method: 'POST', body: { email: 'log@test.dev', password: 'yanlis-sifre' }, headers: ip });
+  await req('/api/auth/login', { method: 'POST', body: { email: 'yok@test.dev', password: 'yanlis-sifre' }, headers: ip });
+  await req('/api/auth/forgot', { method: 'POST', body: { email: 'log@test.dev' }, headers: ip });
+  await req('/api/webhooks/revenuecat', { method: 'POST', body: { event: { type: 'RENEWAL' } } });
+  await new Promise((res) => setTimeout(res, 100));
+
+  r = await req('/admin-api/log?q=10.0.0.77', C);
+  const actions = r.json.log.map((l) => l.action);
+  for (const a of ['register', 'user-login-fail', 'reset']) assert.ok(actions.includes(a), `${a} kaydı var`);
+  assert.ok(r.json.log.some((l) => l.detail.includes('· ios')), 'platform kaydedilir');
+  assert.ok(r.json.log.some((l) => l.detail.includes('Kayıtsız e-posta')));
+
+  r = await req('/admin-api/log?type=security', C);
+  assert.ok(r.json.log.every((l) => ['security', 'user-login-fail', 'code-fail', 'login-fail', 'login', 'disable', 'logout'].includes(l.action)));
+  assert.ok(r.json.log.some((l) => l.detail.includes('Yetkisiz abonelik webhook')));
+  assert.ok(r.json.counts.security >= 2);
+
+  r = await req('/admin-api/log?q=%25', C);
+  assert.equal(r.status, 200, 'joker karakter güvenli');
+  assert.equal(r.json.log.length, 0);
+
+  // Aynı hesaba 10'dan fazla deneme kilitlenir
+  for (let i = 0; i < 10; i++) await req('/api/auth/login', { method: 'POST', body: { email: 'kilit@test.dev', password: 'x' }, headers: { 'x-forwarded-for': `10.1.0.${i}` } });
+  r = await req('/api/auth/login', { method: 'POST', body: { email: 'kilit@test.dev', password: 'x' }, headers: { 'x-forwarded-for': '10.1.0.99' } });
+  assert.equal(r.status, 429);
+});

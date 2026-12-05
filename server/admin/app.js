@@ -655,21 +655,52 @@ $('#sys-revoke').addEventListener('click', async () => {
   showLogin();
 });
 
-// ---- Geçmiş ----
-const ACTION_LABEL = { plus: 'Plus', disable: 'Askı', delete: 'Silme', notify: 'Bildirim', announce: 'Duyuru', logout: 'Oturum', export: 'Dışa aktarma', mail: 'E-posta', login: 'Giriş', 'login-fail': 'Hatalı giriş' };
-async function loadLog() {
-  const { log } = await call('/log');
-  const rows = log.map((l) =>
-    h(
-      l.user_id && l.action !== 'delete' ? 'button' : 'div',
-      { type: 'button', class: 'row-item', onclick: l.user_id && l.action !== 'delete' ? () => openUser(l.user_id) : null },
-      h('span', { class: 'pill' }, ACTION_LABEL[l.action] ?? l.action),
-      h('div', { class: 'row-main' }, h('b', {}, l.detail || l.action), h('span', {}, l.email || l.name || (l.user_id ? 'Silinmiş üye' : 'Genel'))),
-      h('div', { class: 'row-meta' }, ago(l.created_at)),
-    ),
+// ---- Kayıtlar ----
+const ACTION_LABEL = {
+  register: ['Kayıt', 'ok'], 'user-login': ['Giriş', ''], 'user-login-fail': ['Hatalı giriş', 'warn'], verify: ['Doğrulama', 'info'],
+  reset: ['Şifre sıfırlama', 'info'], password: ['Şifre', 'info'], link: ['Hesap bağlama', 'info'], consent: ['İzin', 'info'],
+  'account-delete': ['Hesap silindi', 'bad'], limit: ['Sınır', 'buy'], purchase: ['Ödeme', 'buy'], receipt: ['Fiş', ''],
+  'code-fail': ['Yanlış kod', 'warn'], security: ['Güvenlik', 'bad'], error: ['Hata', 'bad'], 'mail-fail': ['E-posta hatası', 'bad'],
+  system: ['Sistem', ''], plus: ['Plus (panel)', 'buy'], disable: ['Askı', 'warn'], delete: ['Silme (panel)', 'bad'], notify: ['Bildirim', ''],
+  announce: ['Duyuru', ''], logout: ['Oturum', ''], export: ['Dışa aktarma', ''], mail: ['E-posta (panel)', 'info'],
+  login: ['Panel girişi', 'ok'], 'login-fail': ['Panel hatalı giriş', 'bad'],
+};
+let logCursor = null;
+function logRow(l) {
+  const [label, tone] = ACTION_LABEL[l.action] ?? [l.action, ''];
+  const canOpen = l.user_id && l.email !== null && l.action !== 'account-delete' && l.action !== 'delete';
+  return h(
+    canOpen ? 'button' : 'div',
+    { type: 'button', class: 'row-item', title: fmtDateTime(l.created_at), onclick: canOpen ? () => openUser(l.user_id) : null },
+    h('span', { class: `pill ${tone}` }, label),
+    h('div', { class: 'row-main' }, h('b', {}, l.detail || l.action), h('span', {}, l.email || l.name || (l.user_id ? 'Silinmiş üye' : 'Sistem'))),
+    h('div', { class: 'row-meta' }, ago(l.created_at)),
   );
-  $('#log-list').replaceChildren(...(rows.length ? rows : [h('p', { class: 'row-item muted' }, 'Henüz işlem yok.')]));
 }
+async function loadLog(more = false) {
+  const f = new FormData($('#log-search'));
+  const params = new URLSearchParams({ q: f.get('q') || '', type: f.get('type') || '' });
+  if (more && logCursor) params.set('before', String(logCursor));
+  const { log, counts, more: hasMore } = await call(`/log?${params}`);
+  logCursor = log.length ? log[log.length - 1].id : logCursor;
+  const rows = log.map(logRow);
+  if (more) $('#log-list').append(...rows);
+  else $('#log-list').replaceChildren(...(rows.length ? rows : [h('p', { class: 'row-item muted' }, 'Bu filtrede kayıt yok.')]));
+  $('#log-more').hidden = !hasMore;
+  $('#log-kpis').replaceChildren(
+    h('div', { class: 'kpi' }, h('b', {}, nf.format(counts.day)), h('span', {}, 'Son 24 saatte olay')),
+    h('div', { class: 'kpi' }, h('b', {}, nf.format(counts.security)), h('span', {}, 'Son 24 saatte güvenlik uyarısı')),
+    h('div', { class: 'kpi' }, h('b', {}, nf.format(counts.errors)), h('span', {}, 'Son 24 saatte hata')),
+  );
+}
+let logTimer;
+$('#log-search').addEventListener('input', () => {
+  clearTimeout(logTimer);
+  logTimer = setTimeout(() => loadLog().catch((e) => toast(e.message)), 300);
+});
+$('#log-search').addEventListener('submit', (e) => e.preventDefault());
+$('#log-refresh').addEventListener('click', () => loadLog().then(() => toast('Güncellendi.')).catch((e) => toast(e.message)));
+$('#log-more').addEventListener('click', () => loadLog(true).catch((e) => toast(e.message)));
 
 syncNotifyForm();
 // Açılışta oturum var mı?

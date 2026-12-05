@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS admin_log (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS admin_log_created_idx ON admin_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS admin_log_action_idx ON admin_log(action, created_at DESC);
+CREATE INDEX IF NOT EXISTS admin_log_user_idx ON admin_log(user_id, created_at DESC);
 
 -- E-posta doğrulama
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified boolean NOT NULL DEFAULT false;
