@@ -8,9 +8,9 @@ export function Plate({ value, size = 13 }: { value: string; size?: number }) {
   return (
     <View style={[styles.plate, { height: size * 2.1, borderRadius: size * 0.36, borderWidth: Math.max(1, size * 0.1) }]}>
       <View style={[styles.band, { width: size * 1.3, paddingBottom: size * 0.2 }]}>
-        <Text style={[styles.tr, { fontSize: size * 0.5 }]}>TR</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.tr, { fontSize: size * 0.5 }]}>TR</Text>
       </View>
-      <Text numberOfLines={1} style={[styles.no, { fontSize: size, paddingHorizontal: size * 0.55 }]}>
+      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.no, { fontSize: size, paddingHorizontal: size * 0.55 }]}>
         {value}
       </Text>
     </View>

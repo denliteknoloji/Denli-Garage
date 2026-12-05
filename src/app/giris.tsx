@@ -98,7 +98,7 @@ export default function SignIn() {
               }}
               style={({ pressed }) => [styles.social, styles.google, (pressed || busy) && { opacity: 0.6 }]}>
               {busy === 'google' ? <ActivityIndicator color={colors.ink} /> : <GoogleLogo />}
-              <Text style={styles.googleText}>Google ile devam et</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.googleText}>Google ile devam et</Text>
             </Pressable>
           ) : null}
 
@@ -142,7 +142,7 @@ export default function SignIn() {
               hitSlop={8}
               onPress={() => router.push({ pathname: '/sifre', params: { email: email.trim() } })}
               style={{ alignSelf: 'flex-end' }}>
-              <Text style={styles.forgot}>Şifremi unuttum</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.forgot}>Şifremi unuttum</Text>
             </Pressable>
           ) : null}
 
@@ -162,20 +162,20 @@ export default function SignIn() {
               setMode(mode === 'register' ? 'login' : 'register');
             }}
             style={{ alignSelf: 'center', padding: space.sm }}>
-            <Text style={styles.switch}>{mode === 'register' ? 'Zaten hesabın var mı? Giriş yap' : 'Hesabın yok mu? Kayıt ol'}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.switch}>{mode === 'register' ? 'Zaten hesabın var mı? Giriş yap' : 'Hesabın yok mu? Kayıt ol'}</Text>
           </Pressable>
 
           <T variant="small" style={{ textAlign: 'center' }}>
             Devam ederek{' '}
-            <Text style={styles.link} onPress={() => open('kosullar.html')}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => open('kosullar.html')}>
               Kullanım koşullarını
             </Text>{' '}
             kabul etmiş olursun. Verilerin{' '}
-            <Text style={styles.link} onPress={() => open('kvkk.html')}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => open('kvkk.html')}>
               KVKK aydınlatma metnine
             </Text>{' '}
             ve{' '}
-            <Text style={styles.link} onPress={() => open('gizlilik.html')}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => open('gizlilik.html')}>
               Gizlilik politikasına
             </Text>{' '}
             göre işlenir.

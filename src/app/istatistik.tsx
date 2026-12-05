@@ -16,7 +16,7 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
   return (
     <View style={styles.tile}>
       <T variant="label">{label}</T>
-      <Text style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
+      <Text maxFontSizeMultiplier={1.3} style={styles.tileValue} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
       {hint ? <T variant="small">{hint}</T> : null}
@@ -69,7 +69,7 @@ export default function Stats() {
                   setVehicleId(id);
                 }}
                 style={[styles.chip, on && styles.chipOn]}>
-                <Text style={[styles.chipText, on && { color: colors.cream }]} numberOfLines={1}>
+                <Text maxFontSizeMultiplier={1.3} style={[styles.chipText, on && { color: colors.cream }]} numberOfLines={1}>
                   {v ? v.plate || vehicleName(v) : 'Tüm araçlar'}
                 </Text>
               </Pressable>
@@ -102,7 +102,7 @@ export default function Stats() {
       <Card style={{ gap: space.md }}>
         <T variant="h2">Aylara göre</T>
         <View style={styles.chart}>
-          {months.map((m) => (
+          {months.map((m, i) => (
             <View key={m.key} style={styles.barCol} accessible accessibilityLabel={`${monthLabel(m.key)}: ${formatTL(m.total)}`}>
               <View style={styles.barTrack}>
                 <View
@@ -115,7 +115,9 @@ export default function Stats() {
                   ]}
                 />
               </View>
-              <Text style={styles.barLabel}>{monthLabel(m.key).slice(0, 1)}</Text>
+              <View style={styles.barLabelBox}>
+                <Text maxFontSizeMultiplier={1.1} style={styles.barLabel}>{(months.length - 1 - i) % 2 === 0 ? monthLabel(m.key).slice(0, 3) : ' '}</Text>
+              </View>
             </View>
           ))}
         </View>
@@ -173,7 +175,8 @@ const styles = StyleSheet.create({
   barCol: { flex: 1, alignItems: 'center', gap: 6, height: '100%' },
   barTrack: { flex: 1, width: '100%', justifyContent: 'flex-end' },
   bar: { width: '100%', borderRadius: 6 },
-  barLabel: { fontFamily: fonts.medium, fontSize: 11, color: colors.muted },
+  barLabelBox: { width: 30, alignItems: 'center' },
+  barLabel: { fontFamily: fonts.medium, fontSize: 10, color: colors.muted },
   catHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   shareTrack: { height: 8, borderRadius: 4, backgroundColor: colors.cream, overflow: 'hidden' },
   shareBar: { height: '100%', borderRadius: 4, backgroundColor: colors.green3 },

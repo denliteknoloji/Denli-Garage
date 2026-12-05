@@ -143,15 +143,15 @@ export default function NewExpense() {
             <Pressable accessibilityRole="button" onPress={scan} disabled={scanning} style={[styles.scan, scanned && styles.scanDone]}>
               {scanning ? <ActivityIndicator color={colors.brass} /> : <Icon name={scanned ? 'check' : 'receipt'} color={colors.brass} size={22} />}
               <View style={{ flex: 1 }}>
-                <Text style={styles.scanTitle}>{scanning ? 'Fiş okunuyor…' : scanned ? 'Fiş okundu, kontrol et' : 'Fişi okut'}</Text>
-                <Text style={styles.scanText}>{scanned ?? 'Fotoğrafını çek, tutar ve tarih kendiliğinden dolsun'}</Text>
+                <Text maxFontSizeMultiplier={1.3} style={styles.scanTitle}>{scanning ? 'Fiş okunuyor…' : scanned ? 'Fiş okundu, kontrol et' : 'Fişi okut'}</Text>
+                <Text maxFontSizeMultiplier={1.3} style={styles.scanText}>{scanned ?? 'Fotoğrafını çek, tutar ve tarih kendiliğinden dolsun'}</Text>
               </View>
-              {!user?.plus ? <Text style={styles.plusBadge}>PLUS</Text> : null}
+              {!user?.plus ? <Text maxFontSizeMultiplier={1.3} style={styles.plusBadge}>PLUS</Text> : null}
             </Pressable>
           ) : null}
 
           <View style={styles.amountBox}>
-            <Text style={styles.currency}>₺</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.currency}>₺</Text>
             <TextInput
               value={amount}
               onChangeText={(t) => setAmount(t.replace(/[^\d.,]/g, ''))}
@@ -195,7 +195,7 @@ export default function NewExpense() {
                     }}
                     style={[styles.cat, on && styles.catOn]}>
                     <Icon name={CAT_ICON[c]} color={on ? colors.brass : colors.green} size={22} />
-                    <Text numberOfLines={1} style={[styles.catText, on && { color: colors.cream }]}>
+                    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.catText, on && { color: colors.cream }]}>
                       {c}
                     </Text>
                   </Pressable>
@@ -227,7 +227,7 @@ export default function NewExpense() {
                     setDateMode(k);
                   }}
                   style={[styles.dateChip, dateMode === k && styles.catOn]}>
-                  <Text style={[styles.dateText, dateMode === k && { color: colors.cream }]}>{l}</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={[styles.dateText, dateMode === k && { color: colors.cream }]}>{l}</Text>
                 </Pressable>
               ))}
             </View>
@@ -269,7 +269,7 @@ export default function NewExpense() {
           ) : (
             <Pressable onPress={() => setMore(true)} style={styles.more}>
               <Icon name="plus" color={colors.green} size={18} />
-              <Text style={styles.moreText}>Not veya kilometre ekle</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.moreText}>Not veya kilometre ekle</Text>
             </Pressable>
           )}
         </ScrollView>
@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
   body: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   amountBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: space.md },
   currency: { fontFamily: fonts.bold, fontSize: 34, color: colors.muted },
-  amount: { minWidth: 120, fontFamily: fonts.bold, fontSize: 52, color: colors.ink, letterSpacing: -1, textAlign: 'center', outlineWidth: 0 },
+  amount: { minWidth: 120, maxWidth: '85%', fontFamily: fonts.bold, fontSize: 52, color: colors.ink, letterSpacing: -1, textAlign: 'center', outlineWidth: 0 },
   cats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   cat: {
     width: '31.5%',

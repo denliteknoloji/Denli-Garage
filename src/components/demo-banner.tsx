@@ -17,8 +17,8 @@ export function DemoBanner() {
   if (!IS_DEMO || !state.onboarded) return null;
   return (
     <View style={styles.bar}>
-      <Text style={styles.text} numberOfLines={1}>
-        <Text style={styles.strong}>Deneme sürümü</Text> · {leftText(demoExpiry())}
+      <Text maxFontSizeMultiplier={1.3} style={styles.text} numberOfLines={1}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.strong}>Deneme sürümü</Text> · {leftText(demoExpiry())}
       </Text>
     </View>
   );

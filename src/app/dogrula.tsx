@@ -58,7 +58,7 @@ export default function VerifyEmail() {
           <Icon name="mail" color={colors.green} size={36} />
           <T variant="h2">E-postanı doğrula</T>
           <T color={colors.muted}>
-            {user?.email} adresine 6 haneli bir kod gönderdik. Doğrulanmış e-posta, şifreni unutursan hesabını geri almanı sağlar.
+            {user?.email ? `${user.email} adresine` : 'E-posta adresine'} 6 haneli bir kod gönderdik. Doğrulanmış e-posta, şifreni unutursan hesabını geri almanı sağlar.
           </T>
         </View>
         <Field

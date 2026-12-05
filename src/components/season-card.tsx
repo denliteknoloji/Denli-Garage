@@ -30,8 +30,8 @@ export function SeasonCard({ vehicle }: { vehicle: Vehicle }) {
         accessibilityRole="button"
         style={{ flex: 1, gap: 2 }}
         onPress={() => router.push({ pathname: '/masraf/yeni', params: { kategori: 'Lastik', vehicleId: vehicle.id } })}>
-        <Text style={styles.title}>{season.title}</Text>
-        <Text style={styles.text}>{season.text}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={styles.title}>{season.title}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={styles.text}>{season.text}</Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"

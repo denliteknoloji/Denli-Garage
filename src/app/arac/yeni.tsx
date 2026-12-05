@@ -108,7 +108,7 @@ export default function NewVehicle() {
             <View key={i} style={[styles.dot, i <= step && { backgroundColor: colors.green }]} />
           ))}
         </View>
-        <Text style={styles.stepText}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.stepText}>
           {step + 1}/{STEPS}
         </Text>
       </View>
@@ -124,8 +124,8 @@ export default function NewVehicle() {
                 onPress={() => pickType(t.type)}
                 style={({ pressed }) => [styles.typeTile, pressed && { opacity: 0.9, transform: [{ scale: 0.985 }] }]}>
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.typeTitle}>{t.title}</Text>
-                  <Text style={styles.typeText}>{t.text}</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.typeTitle}>{t.title}</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.typeText}>{t.text}</Text>
                 </View>
                 <VehicleArt type={t.type} width={120} />
               </Pressable>
@@ -156,7 +156,7 @@ export default function NewVehicle() {
                   accessibilityRole="button"
                   onPress={() => pickBrand(b)}
                   style={({ pressed }) => [styles.brand, b === brand && styles.brandActive, pressed && { opacity: 0.7 }]}>
-                  <Text numberOfLines={1} style={[styles.brandText, b === brand && { color: colors.cream }]}>
+                  <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.brandText, b === brand && { color: colors.cream }]}>
                     {b}
                   </Text>
                 </Pressable>
@@ -196,7 +196,7 @@ export default function NewVehicle() {
                         setYear(year === y ? null : y);
                       }}
                       style={[styles.year, year === y && styles.brandActive]}>
-                      <Text style={[styles.yearText, year === y && { color: colors.cream }]}>{y}</Text>
+                      <Text maxFontSizeMultiplier={1.3} style={[styles.yearText, year === y && { color: colors.cream }]}>{y}</Text>
                     </Pressable>
                   ))}
                 </ScrollView>
@@ -224,7 +224,7 @@ export default function NewVehicle() {
                   <Plate value={plate} size={26} />
                 ) : (
                   <View style={styles.plateGhost}>
-                    <Text style={styles.plateGhostText}>{plate || '26 ADG 26'}</Text>
+                    <Text maxFontSizeMultiplier={1.3} style={styles.plateGhostText}>{plate || '26 ADG 26'}</Text>
                   </View>
                 )}
               </View>
@@ -257,9 +257,9 @@ export default function NewVehicle() {
                     keyboardType="number-pad"
                     placeholder={type === 'traktor' ? '1240' : '48200'}
                     placeholderTextColor="#9AA59F"
-                    style={[styles.bigInput, { flex: 1 }]}
+                    style={[styles.bigInput, { flex: 1, width: 0, minWidth: 0 }]}
                   />
-                  <Text style={styles.unit}>{odometerUnit(type)}</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.unit}>{odometerUnit(type)}</Text>
                 </View>
               </View>
 

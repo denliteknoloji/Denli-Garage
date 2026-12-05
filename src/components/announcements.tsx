@@ -55,8 +55,8 @@ export function Announcements() {
             <Icon name="bell" color={colors.night} size={18} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.title}>{a.title}</Text>
-            <Text style={styles.body}>{a.body}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.title}>{a.title}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.body}>{a.body}</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Duyuruyu kapat" hitSlop={12} onPress={() => close(a.id)}>
             <Icon name="close" color={colors.sage} size={18} />

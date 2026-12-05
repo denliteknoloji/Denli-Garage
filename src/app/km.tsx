@@ -49,7 +49,7 @@ export default function Odometer() {
             style={styles.input}
             maxLength={7}
           />
-          <Text style={styles.unit}>{unit}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.unit}>{unit}</Text>
         </View>
         {lower ? (
           <T variant="small" color={colors.warn}>
@@ -81,6 +81,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     paddingHorizontal: space.lg,
   },
-  input: { flex: 1, minHeight: 76, fontFamily: fonts.bold, fontSize: 38, color: colors.ink, letterSpacing: -0.5 },
+  input: { flex: 1, width: 0, minWidth: 0, minHeight: 76, fontFamily: fonts.bold, fontSize: 38, color: colors.ink, letterSpacing: -0.5 },
   unit: { fontFamily: fonts.semibold, fontSize: 16, color: colors.muted },
 });

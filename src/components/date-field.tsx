@@ -49,7 +49,7 @@ export function DateField({
       <View style={styles.row}>
         <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value ? formatTR(value) : 'seçilmedi'}`} onPress={open} style={styles.box}>
           <Icon name="bell" color={value ? colors.green : colors.muted} size={18} />
-          <Text style={[styles.value, !value && { color: '#9AA59F' }]}>{value ? formatTR(value) : 'Tarih seç'}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={[styles.value, !value && { color: '#9AA59F' }]}>{value ? formatTR(value) : 'Tarih seç'}</Text>
         </Pressable>
         {value ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`${label} tarihini temizle`} hitSlop={8} onPress={() => onChange(null)} style={styles.clear}>

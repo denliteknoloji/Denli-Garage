@@ -97,7 +97,7 @@ export default function VehicleDetail() {
               }}
               style={styles.headerBtn}>
               <Icon name="edit" color={colors.green} size={20} />
-              <Text style={styles.headerBtnText}>Düzenle</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.headerBtnText}>Düzenle</Text>
             </Pressable>
           ),
         }}
@@ -114,7 +114,7 @@ export default function VehicleDetail() {
 
       <View style={styles.qaRow}>
         <Button
-          title="Km güncelle"
+          title="Km"
           variant="ghost"
           style={{ flex: 1 }}
           icon={<Icon name="gauge" color={colors.green} size={18} />}
@@ -130,14 +130,14 @@ export default function VehicleDetail() {
       </View>
       <View style={styles.qaRow}>
         <Button
-          title="İstatistik"
+          title="Analiz"
           variant="ghost"
           style={{ flex: 1 }}
           icon={<Icon name="chart" color={colors.green} size={18} />}
           onPress={() => router.push({ pathname: '/istatistik', params: { vehicleId: v.id } })}
         />
         <Button
-          title="PDF rapor"
+          title="Rapor"
           variant="ghost"
           style={{ flex: 1 }}
           icon={<Icon name="share" color={colors.green} size={18} />}
@@ -175,7 +175,7 @@ export default function VehicleDetail() {
             onPress={() => router.push({ pathname: '/bakim', params: { vehicleId: v.id } })}
             style={styles.headerBtn}>
             <Icon name="plus" color={colors.green} size={18} />
-            <Text style={styles.headerBtnText}>Ekle</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.headerBtnText}>Ekle</Text>
           </Pressable>
         }>
         {plans.length === 0 ? (
@@ -205,7 +205,7 @@ export default function VehicleDetail() {
                     }
                   }}
                   style={styles.doneBtn}>
-                  <Text style={styles.doneText}>Yapıldı</Text>
+                  <Text maxFontSizeMultiplier={1.3} style={styles.doneText}>Yapıldı</Text>
                 </Pressable>
               ) : (
                 <Icon name="chevron" color={colors.muted} size={18} />
@@ -224,7 +224,7 @@ export default function VehicleDetail() {
             onPress={() => router.push({ pathname: '/alsat', params: { vehicleId: v.id } })}
             style={styles.headerBtn}>
             <Icon name={flip ? 'edit' : 'plus'} color={colors.green} size={18} />
-            <Text style={styles.headerBtnText}>{flip ? 'Düzenle' : 'Ekle'}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.headerBtnText}>{flip ? 'Düzenle' : 'Ekle'}</Text>
           </Pressable>
         }>
         {flip ? (
@@ -239,7 +239,7 @@ export default function VehicleDetail() {
                 {flip.days != null ? ` · ${flip.days} gün` : ''}
               </T>
             </View>
-            {flip.sold ? <Text style={styles.soldBadge}>SATILDI</Text> : null}
+            {flip.sold ? <Text maxFontSizeMultiplier={1.3} style={styles.soldBadge}>SATILDI</Text> : null}
           </View>
         ) : (
           <T color={colors.muted}>Alış ve satış fiyatını gir; masrafları düşüp kârını hesaplayalım.</T>
@@ -248,7 +248,7 @@ export default function VehicleDetail() {
 
       <Section
         title="Masraflar"
-        action={<Text style={styles.total}>{formatTL(total)}</Text>}>
+        action={<Text maxFontSizeMultiplier={1.3} style={styles.total}>{formatTL(total)}</Text>}>
         {expenses.length === 0 ? (
           <T color={colors.muted}>Henüz masraf yok. Yakıt ve bakımı ekledikçe burada görünür.</T>
         ) : (
@@ -281,7 +281,7 @@ export default function VehicleDetail() {
         }}
         style={styles.deleteLink}>
         <Icon name="trash" color={colors.muted} size={16} />
-        <Text style={styles.deleteText}>Aracı garajdan sil</Text>
+        <Text maxFontSizeMultiplier={1.3} style={styles.deleteText}>Aracı garajdan sil</Text>
       </Pressable>
     </Screen>
   );

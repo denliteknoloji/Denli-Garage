@@ -80,8 +80,8 @@ export default function QuickAdd() {
             <View style={styles.icon}>
               <Icon name={o.icon} color={colors.brass} size={24} />
             </View>
-            <Text style={styles.title}>{o.title}</Text>
-            <Text style={styles.text} numberOfLines={2}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.title}>{o.title}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.text} numberOfLines={2}>
               {o.text}
             </Text>
           </Pressable>

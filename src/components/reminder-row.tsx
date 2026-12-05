@@ -19,15 +19,15 @@ export function ReminderRow({ title, date, days, subtitle }: { title: string; da
     <View style={styles.wrap}>
       <View style={styles.top}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title} numberOfLines={1}>
+          <Text maxFontSizeMultiplier={1.3} style={styles.title} numberOfLines={1}>
             {title}
           </Text>
-          <Text style={styles.sub} numberOfLines={1}>
+          <Text maxFontSizeMultiplier={1.3} style={styles.sub} numberOfLines={1}>
             {subtitle ? `${subtitle} · ` : ''}
             {formatTR(date)}
           </Text>
         </View>
-        <Text style={[styles.days, { color: c }]}>{relativeDays(days)}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.days, { color: c }]}>{relativeDays(days)}</Text>
       </View>
       <View style={styles.track}>
         <View style={[styles.bar, { width: `${fill * 100}%`, backgroundColor: c }]} />

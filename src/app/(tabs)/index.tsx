@@ -30,7 +30,7 @@ function QuickAction({ icon, label, onPress }: { icon: IconName; label: string; 
       }}
       style={({ pressed }) => [styles.qa, pressed && { backgroundColor: '#E9E5D9' }]}>
       <Icon name={icon} color={colors.green} size={22} />
-      <Text style={styles.qaText}>{label}</Text>
+      <Text maxFontSizeMultiplier={1.3} style={styles.qaText}>{label}</Text>
     </Pressable>
   );
 }
@@ -133,10 +133,10 @@ export default function Garage() {
                 style={[styles.pick, on && styles.pickOn]}>
                 <VehicleArt type={v.type} width={34} body={on ? colors.cream : colors.green} glass={on ? colors.green3 : '#CFE0D6'} tire={on ? colors.night : colors.ink} />
                 <View>
-                  <Text numberOfLines={1} style={[styles.pickName, on && { color: colors.cream }]}>
+                  <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={[styles.pickName, on && { color: colors.cream }]}>
                     {vehicleName(v)}
                   </Text>
-                  {v.plate ? <Text style={[styles.pickPlate, on && { color: colors.sage }]}>{v.plate}</Text> : null}
+                  {v.plate ? <Text maxFontSizeMultiplier={1.3} style={[styles.pickPlate, on && { color: colors.sage }]}>{v.plate}</Text> : null}
                 </View>
               </Pressable>
             );
@@ -150,7 +150,7 @@ export default function Garage() {
             }}
             style={[styles.pick, styles.pickAdd]}>
             <Icon name="plus" color={colors.green} size={18} />
-            <Text style={styles.pickName}>Araç ekle</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.pickName}>Araç ekle</Text>
           </Pressable>
         </ScrollView>
 
@@ -172,7 +172,7 @@ export default function Garage() {
             onPress={() => router.push({ pathname: '/arac/[id]', params: { id: current.id } })}
             style={[styles.kmDue, st.kmLeft! <= 0 && { borderColor: colors.danger }]}>
             <Icon name="wrench" color={st.kmLeft! <= 0 ? colors.danger : colors.warn} size={20} />
-            <Text style={styles.kmDueText} numberOfLines={2}>
+            <Text maxFontSizeMultiplier={1.3} style={styles.kmDueText} numberOfLines={2}>
               {p.title}: {st.kmLeft! > 0 ? `${formatNumber(st.kmLeft!)} ${odometerUnit(current.type)} kaldı` : 'zamanı geldi'}
             </Text>
             <Icon name="chevron" color={colors.muted} size={18} />
@@ -182,8 +182,8 @@ export default function Garage() {
         {next ? (
           <Pressable onPress={() => router.push({ pathname: '/arac/[id]', params: { id: current.id } })} style={styles.next}>
             <View style={[styles.nextBadge, { backgroundColor: urgencyColor(next.days) }]}>
-              <Text style={styles.nextDays}>{Math.abs(next.days)}</Text>
-              <Text style={styles.nextUnit}>{next.days < 0 ? 'gün geçti' : 'gün'}</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.nextDays}>{Math.abs(next.days)}</Text>
+              <Text maxFontSizeMultiplier={1.3} style={styles.nextUnit}>{next.days < 0 ? 'gün geçti' : 'gün'}</Text>
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <T variant="label">Sıradaki</T>
@@ -218,7 +218,7 @@ export default function Garage() {
                 <View style={[styles.restDot, { backgroundColor: urgencyColor(r.days) }]} />
                 <T style={{ flex: 1 }}>{r.title}</T>
                 <T variant="small">{formatTR(r.date)}</T>
-                <Text style={[styles.restDays, { color: urgencyColor(r.days) }]}>{relativeDays(r.days)}</Text>
+                <Text maxFontSizeMultiplier={1.3} style={[styles.restDays, { color: urgencyColor(r.days) }]}>{relativeDays(r.days)}</Text>
               </View>
             ))}
           </View>
@@ -227,9 +227,9 @@ export default function Garage() {
         <Pressable onPress={() => router.push('/(tabs)/masraf')} style={styles.month}>
           <View style={{ flex: 1 }}>
             <T variant="label">Bu ay bu araca</T>
-            <Text style={styles.monthValue}>{formatTL(monthTotal)}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.monthValue}>{formatTL(monthTotal)}</Text>
           </View>
-          <Text style={styles.link}>Masraflar</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.link}>Masraflar</Text>
           <Icon name="chevron" color={colors.green} size={18} />
         </Pressable>
       </ScrollView>

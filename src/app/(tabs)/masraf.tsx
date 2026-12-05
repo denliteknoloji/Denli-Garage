@@ -164,7 +164,7 @@ export default function Expenses() {
                       }}
                       style={[styles.filter, cat === c && styles.filterOn]}
                     >
-                      <Text
+                      <Text maxFontSizeMultiplier={1.3}
                         style={[
                           styles.filterText,
                           cat === c && { color: colors.cream },

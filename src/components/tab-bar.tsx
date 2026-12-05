@@ -38,7 +38,7 @@ export function TabBar({ state, navigateToTab }: BottomTabBarProps) {
         }}
         style={styles.item}>
         <Icon name={m.icon} color={focused ? colors.brass : colors.sage} size={23} />
-        <Text style={[styles.label, focused && { color: colors.brass }]}>{m.label}</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.label, focused && { color: colors.brass }]}>{m.label}</Text>
       </Pressable>
     );
   };

@@ -24,8 +24,8 @@ export function VehicleHero({ v, width, pressable = true }: { v: Vehicle; width:
           <View key={i} style={[styles.slat, { top: 18 + i * 26 }]} />
         ))}
         <View style={styles.odo}>
-          <Text style={styles.odoValue}>{v.odometer != null ? formatNumber(v.odometer) : '—'}</Text>
-          <Text style={styles.odoUnit}>{odometerUnit(v.type)}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.odoValue}>{v.odometer != null ? formatNumber(v.odometer) : '—'}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.odoUnit}>{odometerUnit(v.type)}</Text>
         </View>
         <View style={styles.art}>
           <VehicleArt type={v.type} width={Math.min(260, width - 60)} />
@@ -34,10 +34,10 @@ export function VehicleHero({ v, width, pressable = true }: { v: Vehicle; width:
       </View>
       <View style={styles.body}>
         <View style={{ flex: 1, gap: 2 }}>
-          <Text numberOfLines={1} style={styles.name}>
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={2} style={styles.name}>
             {vehicleName(v)}
           </Text>
-          <Text numberOfLines={1} style={styles.meta}>
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.meta}>
             {v.nickname ? `${v.brand} ${v.model} · ` : ''}
             {meta}
           </Text>

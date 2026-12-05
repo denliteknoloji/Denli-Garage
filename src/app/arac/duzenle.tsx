@@ -129,7 +129,7 @@ export default function EditVehicle() {
             }
           }}
           style={{ alignSelf: 'center', paddingVertical: space.sm }}>
-          <Text style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.danger }}>Aracı sil</Text>
+          <Text maxFontSizeMultiplier={1.3} style={{ fontFamily: fonts.medium, fontSize: 14, color: colors.danger }}>Aracı sil</Text>
         </Pressable>
       </Screen>
     </KeyboardAvoidingView>

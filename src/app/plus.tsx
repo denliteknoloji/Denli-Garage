@@ -139,7 +139,7 @@ export default function Plus() {
               <T variant="label" color={p.packageType === 'ANNUAL' ? colors.brassDeep : undefined}>
                 {label(p) + (p.packageType === 'ANNUAL' ? ' · 2 ay bedava' : '')}
               </T>
-              {busy === p.identifier ? <ActivityIndicator color={colors.green} /> : <Text style={styles.amount}>{p.product.priceString}</Text>}
+              {busy === p.identifier ? <ActivityIndicator color={colors.green} /> : <Text maxFontSizeMultiplier={1.3} style={styles.amount}>{p.product.priceString}</Text>}
               <T variant="small">{period(p)}</T>
             </Pressable>
           ))}
@@ -154,15 +154,15 @@ export default function Plus() {
       <T variant="small" style={{ textAlign: 'center' }}>
         Abonelik, App Store ya da Google Play hesabından ücretlendirilir ve dönem bitmeden en az 24 saat önce iptal edilmezse
         aynı ücretle otomatik yenilenir. Mağaza hesap ayarlarından istediğin zaman iptal edebilirsin.{' '}
-        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/kosullar.html`).catch(() => {})}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/kosullar.html`).catch(() => {})}>
           Kullanım koşulları
         </Text>
         {' · '}
-        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/gizlilik.html`).catch(() => {})}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/gizlilik.html`).catch(() => {})}>
           Gizlilik
         </Text>
         {' · '}
-        <Text style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/abonelik.html`).catch(() => {})}>
+        <Text maxFontSizeMultiplier={1.3} style={styles.link} onPress={() => WebBrowser.openBrowserAsync(`${SITE}/abonelik.html`).catch(() => {})}>
           Abonelik ve iade koşulları
         </Text>
       </T>

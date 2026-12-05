@@ -55,7 +55,7 @@ function expensesCsv(state: ReturnType<typeof useStore>['state']): string {
 function Stat({ value, label }: { value: string; label: string }) {
   return (
     <View style={styles.stat}>
-      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+      <Text maxFontSizeMultiplier={1.3} style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
         {value}
       </Text>
       <T variant="small">{label}</T>
@@ -114,7 +114,7 @@ export default function Profile() {
           }}
           style={({ pressed }) => [styles.account, pressed && { opacity: 0.8 }]}>
           <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initials(user.name, user.email)}</Text>
+            <Text maxFontSizeMultiplier={1.3} style={styles.avatarText}>{initials(user.name, user.email)}</Text>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <T variant="h3">{user.name || 'Adını ekle'}</T>

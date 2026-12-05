@@ -34,7 +34,7 @@ export function T({
   numberOfLines?: number;
 }) {
   return (
-    <Text numberOfLines={numberOfLines} style={[textStyles[variant], color ? { color } : null, style]}>
+    <Text numberOfLines={numberOfLines} maxFontSizeMultiplier={1.3} style={[textStyles[variant], color ? { color } : null, style]}>
       {children}
     </Text>
   );
@@ -85,7 +85,7 @@ export function Button({
         style,
       ]}>
       {icon}
-      <Text style={[styles.buttonText, { color: v.fg }]}>{title}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} maxFontSizeMultiplier={1.2} style={[styles.buttonText, { color: v.fg }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -112,6 +112,7 @@ export function Field({
     <View style={{ gap: 6 }}>
       <T variant="label">{label}</T>
       <TextInput
+        maxFontSizeMultiplier={1.3}
         placeholderTextColor="#9AA59F"
         {...props}
         style={[styles.input, error ? { borderColor: colors.danger } : null, props.style]}
@@ -154,7 +155,7 @@ export function Chips<V extends string>({
                 onChange(o);
               }}
               style={[styles.chip, active && styles.chipActive]}>
-              <Text style={[styles.chipText, active && { color: colors.cream }]}>{o}</Text>
+              <Text maxFontSizeMultiplier={1.3} style={[styles.chipText, active && { color: colors.cream }]}>{o}</Text>
             </Pressable>
           );
         })}
